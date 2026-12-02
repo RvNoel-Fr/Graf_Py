@@ -177,17 +177,69 @@ UNIT_QUANTITY_NAMES: dict[str, str] = {
     "tr/min": "Vitesse",
 }
 
+UNIT_QUANTITY_NAMES_EN: dict[str, str] = {
+    "°c": "Temperature",
+    "degc": "Temperature",
+    "deg c": "Temperature",
+    "k": "Temperature",
+    "°k": "Temperature",
+    "bar": "Pressure",
+    "mbar": "Pressure",
+    "pa": "Pressure",
+    "hpa": "Pressure",
+    "kpa": "Pressure",
+    "mpa": "Pressure",
+    "l/min": "Flow rate",
+    "l/s": "Flow rate",
+    "l/h": "Flow rate",
+    "ml/min": "Flow rate",
+    "m3/h": "Flow rate",
+    "m³/h": "Flow rate",
+    "kg/s": "Mass flow rate",
+    "kg/h": "Mass flow rate",
+    "g/s": "Mass flow rate",
+    "w": "Power",
+    "kw": "Power",
+    "mw": "Power",
+    "v": "Voltage",
+    "mv": "Voltage",
+    "a": "Current",
+    "ma": "Current",
+    "%": "Percentage",
+    "hz": "Frequency",
+    "rpm": "Speed",
+    "tr/min": "Speed",
+}
 
-def get_unit_display_label(unit: str) -> str:
-    """Retourne le libellé d'axe associé à une unité (ex. '°C' -> 'Température (°C)')."""
+
+def get_unit_display_label(unit: str, lang: str = "fr") -> str:
+    """Retourne le libellé d'axe associé à une unité (ex. '°C' -> 'Température (°C)' ou 'Temperature (°C)')."""
     clean = unit.strip()
     if not clean:
         return ""
     norm = clean.rstrip(".").lower()
-    quantity = UNIT_QUANTITY_NAMES.get(norm)
+    mapping = UNIT_QUANTITY_NAMES_EN if lang == "en" else UNIT_QUANTITY_NAMES
+    quantity = mapping.get(norm)
     if quantity:
         return f"{quantity} ({clean})"
     return clean
+
+
+def translate_x_label_en(label: str) -> str:
+    """Traduit un libellé d'axe X français courant en anglais pour le style Publication Scientifique."""
+    text = label.strip()
+    if not text:
+        return "Time"
+    low = text.lower()
+    if low == "index d'échantillon":
+        return "Sample index"
+    if low == "horodatage":
+        return "Timestamp"
+    # Remplace 'Temps' par 'Time' (ex. 'Temps (s)' -> 'Time (s)', 'Temps (heure)' -> 'Time (h)')
+    out = re.sub(r"\btemps\b", "Time", text, flags=re.IGNORECASE)
+    out = re.sub(r"\(\s*heures?\s*\)", "(h)", out, flags=re.IGNORECASE)
+    out = re.sub(r"\(\s*secondes?\s*\)", "(s)", out, flags=re.IGNORECASE)
+    return out
 
 
 def extract_time_step_seconds(header: str) -> Optional[float]:

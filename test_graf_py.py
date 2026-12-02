@@ -16,7 +16,13 @@ from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from analysis import compute_descriptive_stats, compute_interval_stats, compute_trendline, format_trendline_report
+from analysis import (
+    compute_descriptive_stats,
+    compute_interval_stats,
+    compute_trendline,
+    format_trendline_legend,
+    format_trendline_report,
+)
 from csv_loader import extract_time_step_seconds, extract_unit, get_unit_display_label, load_csv
 from plot_engine import CurveConfig, PlotEngine, PlotSettings
 from ui_main import MainWindow
@@ -620,6 +626,9 @@ class GrafPyTests(unittest.TestCase):
         self.assertAlmostEqual(float(tr_tau_up.tau_point[0]), 25.0, places=3)
         self.assertIn("τ = 15 s", tr_tau_up.equation_label)
         self.assertIn("3τ = 45 s", tr_tau_up.equation_label)
+        self.assertEqual(format_trendline_legend(tr_tau_up), "Charge [τ(63.2%)=15 s]")
+        self.assertEqual(MainWindow._extract_x_unit("/ [Temps (s)]"), "s")
+        self.assertEqual(MainWindow._extract_x_unit("/ [Temps (heure)]"), "h")
 
         # 6) Constante de temps capacitive (décharge / refroidissement : y0=90, y_inf=25, tau=22 s)
         y_discharge = 25.0 + (90.0 - 25.0) * np.exp(-(t - 10.0) / 22.0)
@@ -757,6 +766,86 @@ class GrafPyTests(unittest.TestCase):
             self.assertAlmostEqual(a, b, places=5)
         for a, b in zip(win.plot_engine.axis_map["y2"].get_ylim(), full_y2):
             self.assertAlmostEqual(a, b, places=5)
+        win.close()
+
+    def test_rename_channel_display_name_updates_plot_and_preserves_zoom(self) -> None:
+        sample = Path(__file__).parent / "exemple_mesures.csv"
+        win = MainWindow(initial_csv=sample)
+        win.canvas.draw()
+
+        ax1 = win.plot_engine.axis_map["y1"]
+        ax1.set_xlim(10.0, 45.0)
+        ax1.set_ylim(22.0, 75.0)
+
+        # La colonne 2 ("Nom de la voie") de "Température Entrée (°C)" (ligne 1) doit être éditable
+        name_item = win.table_channels.item(1, 2)
+        self.assertIsNotNone(name_item)
+        self.assertTrue(bool(name_item.flags() & Qt.ItemFlag.ItemIsEditable))
+
+        # Renommage de la voie pour affichage sur le graphique
+        name_item.setText("T_entrée_renommée (°C)")
+        self.assertEqual(win._get_display_name("Température Entrée (°C)"), "T_entrée_renommée (°C)")
+
+        # Légende et artiste mis à jour, zoom conservé
+        leg_texts = [t.get_text() for t in win.plot_engine.legend_obj.get_texts()]
+        self.assertIn("T_entrée_renommée (°C)", leg_texts)
+        self.assertEqual(tuple(round(v, 4) for v in ax1.get_xlim()), (10.0, 45.0))
+        self.assertEqual(tuple(round(v, 4) for v in ax1.get_ylim()), (22.0, 75.0))
+
+        # Tableau statistiques mis à jour avec le nom renommé
+        self.assertEqual(win.table_stats.item(0, 0).text(), "T_entrée_renommée (°C)")
+
+        # Champ vidé -> retour automatique au nom d'origine du CSV
+        name_item.setText("   ")
+        self.assertEqual(name_item.text(), "Température Entrée (°C)")
+        self.assertEqual(win._get_display_name("Température Entrée (°C)"), "Température Entrée (°C)")
+        win.close()
+
+    def test_publication_scientifique_dark_grey_axes_and_english_labels(self) -> None:
+        sample = Path(__file__).parent / "exemple_mesures.csv"
+        win = MainWindow(initial_csv=sample)
+        # Cocher toutes les voies pour tester °C, bar, L/min et W
+        for ch in win.dataset.channels:
+            if ch.is_numeric and ch.name != "Temps (s)":
+                win.curve_checked[ch.name] = True
+        win._render_plot()
+
+        # Passage au style "Publication Scientifique"
+        win.combo_plot_theme.setCurrentText("Publication Scientifique")
+        win._update_presentation_only()
+
+        ax1 = win.plot_engine.axis_map["y1"]
+        ax2 = win.plot_engine.axis_map["y2"]
+        ax3 = win.plot_engine.axis_map["y3"]
+        ax4 = win.plot_engine.axis_map["y4"]
+
+        self.assertEqual(ax1.get_ylabel(), "Temperature (°C)")
+        self.assertEqual(ax2.get_ylabel(), "Pressure (bar)")
+        self.assertEqual(ax3.get_ylabel(), "Flow rate (L/min)")
+        self.assertEqual(ax4.get_ylabel(), "Power (W)")
+        self.assertEqual(ax1.get_xlabel(), "Time (s)")
+
+        # Tous les axes Y doivent être en gris foncé (#374151)
+        from matplotlib.colors import to_hex
+
+        self.assertEqual(to_hex(ax1.spines["left"].get_edgecolor()), "#374151")
+        self.assertEqual(to_hex(ax2.spines["right"].get_edgecolor()), "#374151")
+        self.assertEqual(to_hex(ax3.spines["right"].get_edgecolor()), "#374151")
+        self.assertEqual(to_hex(ax4.spines["right"].get_edgecolor()), "#374151")
+        self.assertEqual(to_hex(ax1.yaxis.label.get_color()), "#374151")
+        self.assertEqual(to_hex(ax2.yaxis.label.get_color()), "#374151")
+
+        # En mode heures -> "Time (h)"
+        win.chk_x_hours.setChecked(True)
+        win._render_plot()
+        self.assertEqual(win.plot_engine.axes.get_xlabel(), "Time (h)")
+
+        # Retour au style "Clair Moderne" -> libellés français restaurés
+        win.combo_plot_theme.setCurrentText("Clair Moderne")
+        win._update_presentation_only()
+        self.assertEqual(win.plot_engine.axis_map["y1"].get_ylabel(), "Température (°C)")
+        self.assertEqual(win.plot_engine.axis_map["y2"].get_ylabel(), "Pression (bar)")
+        self.assertEqual(win.plot_engine.axes.get_xlabel(), "Temps (heure)")
         win.close()
 
 

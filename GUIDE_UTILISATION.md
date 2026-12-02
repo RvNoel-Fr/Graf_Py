@@ -63,7 +63,7 @@ Le tableau **`Voies détectées (colonnes)`** recense toutes les entêtes du fic
 | --- | --- |
 | **`✓`** | Cochez / décochez la voie à tracer sur le graphique. |
 | **`Col`** | Pastille de couleur de la courbe : **cliquez** dessus pour choisir une couleur personnalisée. |
-| **`Nom de la voie`** | Nom issu de l'entête du CSV. |
+| **`Nom de la voie`** | Nom issu de l'entête du CSV. **Double-cliquez** pour renommer son affichage sur le graphique (légende, tendances, statistiques ; laisser vide restaure le nom d'origine). |
 | **`Unité`** | Unité extraite automatiquement (ex. `°C`, `bar`, `L/min`, `W`). **Double-cliquez** pour la modifier manuellement. |
 | **`Axe`** | Axe vertical attribué (`y1`, `y2`, `y3`, …). Modifiable voie par voie via le menu déroulant. |
 | **`Plage`** | Aperçu rapide `min .. max` des valeurs de la voie. |

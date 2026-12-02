@@ -64,6 +64,7 @@ from csv_loader import (
     assign_axes_by_unit,
     assign_colors_by_axis,
     compute_x_series,
+    extract_unit,
     guess_x_column,
     load_csv,
 )
@@ -287,8 +288,12 @@ class TrendlinesDialog(QDialog):
         prev_ch = self.combo_channel.currentData()
         self.combo_channel.blockSignals(True)
         self.combo_channel.clear()
-        for ch in channels:
-            self.combo_channel.addItem(ch, ch)
+        for ch_entry in channels:
+            if isinstance(ch_entry, tuple):
+                raw_name, disp_name = ch_entry
+            else:
+                raw_name = disp_name = ch_entry
+            self.combo_channel.addItem(disp_name, raw_name)
         if prev_ch:
             idx = self.combo_channel.findData(prev_ch)
             if idx >= 0:
@@ -361,6 +366,7 @@ class MainWindow(QMainWindow):
         self.curve_checked: dict[str, bool] = {}
         self.curve_units: dict[str, str] = {}
         self.curve_axes: dict[str, str] = {}
+        self.curve_display_names: dict[str, str] = {}
         self.manual_color_channels: set[str] = set()
         self.dark_ui = False
         self._updating_table = False
@@ -833,6 +839,7 @@ class MainWindow(QMainWindow):
         self.curve_colors = {ch.name: ch.default_color for ch in dataset.channels}
         self.curve_units = {ch.name: ch.unit for ch in dataset.channels}
         self.curve_axes = {ch.name: ch.default_y_axis for ch in dataset.channels}
+        self.curve_display_names = {ch.name: ch.name for ch in dataset.channels}
         self.manual_color_channels.clear()
         self.curve_checked = {}
         self.vlines.clear()
@@ -942,11 +949,21 @@ class MainWindow(QMainWindow):
                 dash_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.table_channels.setItem(row_idx, 1, dash_item)
 
-            # Col 2 : Nom de la voie (non éditable)
-            name_item = QTableWidgetItem(ch.name)
-            name_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            name_item.setToolTip(f"{ch.name}\nPoints valides : {ch.valid_count} / {ch.total_count}")
-            if not plot_eligible:
+            # Col 2 : Nom de la voie affiché sur le graphique (éditable par double-clic)
+            disp_name = self._get_display_name(ch.name)
+            name_item = QTableWidgetItem(disp_name)
+            name_item.setData(Qt.ItemDataRole.UserRole, ch.name)
+            if plot_eligible:
+                name_item.setFlags(
+                    Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEditable
+                )
+                name_item.setToolTip(
+                    f"Colonne CSV : {ch.name}\nPoints valides : {ch.valid_count} / {ch.total_count}\n"
+                    "Double-clic pour modifier le nom affiché sur le graphique"
+                )
+            else:
+                name_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                name_item.setToolTip(f"{ch.name}\nPoints valides : {ch.valid_count} / {ch.total_count}")
                 name_item.setForeground(QColor("#94A3B8"))
             self.table_channels.setItem(row_idx, 2, name_item)
 
@@ -1014,11 +1031,20 @@ class MainWindow(QMainWindow):
             self._style_color_button(btn, hex_color)
             self._schedule_render()
 
+    def _get_display_name(self, channel_name: str) -> str:
+        return self.curve_display_names.get(channel_name, channel_name).strip() or channel_name
+
     def _filter_channel_rows(self) -> None:
         query = self.edit_search.text().strip().lower()
         for row in range(self.table_channels.rowCount()):
             name_item = self.table_channels.item(row, 2)
-            visible = True if not query else (name_item is not None and query in name_item.text().lower())
+            if not query:
+                visible = True
+            elif name_item is not None:
+                raw_name = str(name_item.data(Qt.ItemDataRole.UserRole) or "")
+                visible = query in name_item.text().lower() or query in raw_name.lower()
+            else:
+                visible = False
             self.table_channels.setRowHidden(row, not visible)
 
     def _on_channel_item_changed(self, item: QTableWidgetItem) -> None:
@@ -1031,6 +1057,19 @@ class MainWindow(QMainWindow):
             self.curve_checked[ch_name] = item.checkState() == Qt.CheckState.Checked
             self._update_selected_counter()
             self._schedule_render()
+        elif item.column() == 2:
+            new_label = item.text().strip()
+            if not new_label:
+                new_label = ch_name
+                self._updating_table = True
+                item.setText(new_label)
+                self._updating_table = False
+            self.curve_display_names[ch_name] = new_label
+            self.trendline_results = self._compute_active_trendlines()
+            self._update_presentation_only()
+            self._refresh_stats_table()
+            self._refresh_trendlines_ui()
+            self._update_interval_results()
         elif item.column() == 3:
             self.curve_units[ch_name] = item.text().strip()
             self._schedule_render()
@@ -1129,6 +1168,7 @@ class MainWindow(QMainWindow):
                         line_width=self.spin_width.value(),
                         unit=self.curve_units.get(ch.name, ch.unit),
                         y_axis=self.curve_axes.get(ch.name, ch.default_y_axis),
+                        display_name=self._get_display_name(ch.name),
                     )
                 )
 
@@ -1246,7 +1286,7 @@ class MainWindow(QMainWindow):
         for ch in self.dataset.channels:
             if not ch.is_numeric or not self.curve_checked.get(ch.name, False):
                 continue
-            stats = compute_descriptive_stats(ch.name, df[ch.name].to_numpy(dtype=float))
+            stats = compute_descriptive_stats(self._get_display_name(ch.name), df[ch.name].to_numpy(dtype=float))
             if stats is None:
                 continue
             self.table_stats.insertRow(row_idx)
@@ -1402,7 +1442,7 @@ class MainWindow(QMainWindow):
             if hit_curve is not None:
                 curve_cfg, _ = hit_curve
                 self._select_curve(curve_cfg.name, scroll_table=True)
-                self.status_bar.showMessage(f"Courbe sélectionnée : {curve_cfg.name} (axe {curve_cfg.y_axis})", 4000)
+                self.status_bar.showMessage(f"Courbe sélectionnée : {curve_cfg.label} (axe {curve_cfg.y_axis})", 4000)
                 return
             if self.selected_curve is not None:
                 self._select_curve(None)
@@ -1423,7 +1463,7 @@ class MainWindow(QMainWindow):
                 y1_val = float(event.ydata)
             else:
                 _, y1_val = self.plot_engine.axes.transData.inverted().transform((event.x, event.y))
-            suffix = f"  •  Voie : {hovered_curve[0].name}" if hovered_curve is not None else ""
+            suffix = f"  •  Voie : {hovered_curve[0].label}" if hovered_curve is not None else ""
             self.coord_label.setText(f"Curseur : X = {event.xdata:.5g}  |  Y1 = {y1_val:.5g}{suffix}")
         else:
             self.coord_label.setText("Curseur : —")
@@ -1961,7 +2001,7 @@ class MainWindow(QMainWindow):
         if scroll_table and channel_name is not None:
             for row in range(self.table_channels.rowCount()):
                 item = self.table_channels.item(row, 2)
-                if item is not None and item.text() == channel_name:
+                if item is not None and item.data(Qt.ItemDataRole.UserRole) == channel_name:
                     self.table_channels.selectRow(row)
                     self.table_channels.scrollToItem(item)
                     break
@@ -1980,7 +2020,7 @@ class MainWindow(QMainWindow):
         """Ouvre le sélecteur de couleur pour une courbe cliquée sur le graphe."""
         for row in range(self.table_channels.rowCount()):
             item = self.table_channels.item(row, 2)
-            if item is not None and item.text() == channel_name:
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == channel_name:
                 btn = self.table_channels.cellWidget(row, 1)
                 if isinstance(btn, QPushButton):
                     self._pick_curve_color(channel_name, btn)
@@ -2000,7 +2040,7 @@ class MainWindow(QMainWindow):
             curve_cfg, y_curve = hit_curve
             pix = QPixmap(12, 12)
             pix.fill(QColor(curve_cfg.color))
-            curve_act = QAction(QIcon(pix), f"Voie : {curve_cfg.name}", menu)
+            curve_act = QAction(QIcon(pix), f"Voie : {curve_cfg.label}", menu)
             curve_act.setEnabled(False)
             menu.addAction(curve_act)
 
@@ -2433,7 +2473,14 @@ class MainWindow(QMainWindow):
         s = slope_suffix.strip()
         if s.startswith("/"):
             s = s[1:].strip()
-        return s.strip("[]")
+        s = s.strip("[]").strip()
+        extracted = extract_unit(s)
+        unit = extracted or s
+        if unit.lower() in ("heure", "heures"):
+            return "h"
+        if unit.lower() in ("seconde", "secondes", "sec"):
+            return "s"
+        return unit
 
     def _compute_active_trendlines(self) -> list[TrendlineResult]:
         if self.dataset is None or not self.trendline_specs:
@@ -2463,7 +2510,7 @@ class MainWindow(QMainWindow):
                 x_range = None
             try:
                 res = compute_trendline(
-                    channel_name=spec.channel_name,
+                    channel_name=self._get_display_name(spec.channel_name),
                     x_values=x_vals,
                     y_values=df[spec.channel_name],
                     trend_type=spec.trend_type,
@@ -2485,15 +2532,15 @@ class MainWindow(QMainWindow):
         count = len(self.trendline_results)
         self.btn_trendlines.setText(f"Tendances ({count})" if count > 0 else "Tendances")
 
-        channels: list[str] = []
+        channels: list[tuple[str, str]] = []
         if self.dataset is not None:
             checked = [
-                ch.name
+                (ch.name, self._get_display_name(ch.name))
                 for ch in self.dataset.channels
                 if ch.is_numeric and not ch.is_time_step and self.curve_checked.get(ch.name, False)
             ]
             unchecked = [
-                ch.name
+                (ch.name, self._get_display_name(ch.name))
                 for ch in self.dataset.channels
                 if ch.is_numeric and not ch.is_time_step and not self.curve_checked.get(ch.name, False)
             ]
@@ -2650,7 +2697,7 @@ class MainWindow(QMainWindow):
             target = self.trendline_results[index]
             for i, spec in enumerate(self.trendline_specs):
                 if (
-                    spec.channel_name == target.channel_name
+                    self._get_display_name(spec.channel_name) == target.channel_name
                     and spec.trend_type == target.trend_type
                     and spec.scope == target.scope
                     and (spec.trend_type != "polynomial" or spec.degree == target.degree)
@@ -2712,7 +2759,7 @@ class MainWindow(QMainWindow):
             y_vals = df[ch.name].to_numpy(dtype=float)
             results.append(
                 compute_interval_stats(
-                    channel_name=ch.name,
+                    channel_name=self._get_display_name(ch.name),
                     x_values=x_vals,
                     y_values=y_vals,
                     x_min=low,

@@ -19,7 +19,13 @@ import pandas as pd
 from PIL import Image
 
 from analysis import TREND_TYPE_LABELS, TrendlineResult, format_trendline_legend
-from csv_loader import CsvDataset, compute_x_series, get_axis_base_color, get_unit_display_label
+from csv_loader import (
+    CsvDataset,
+    compute_x_series,
+    get_axis_base_color,
+    get_unit_display_label,
+    translate_x_label_en,
+)
 
 
 PlotThemeName = Literal["Clair Moderne", "Publication Scientifique", "Sombre Élégant"]
@@ -36,6 +42,11 @@ class CurveConfig:
     line_width: float = 2.0
     unit: str = ""
     y_axis: str = "y1"
+    display_name: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.display_name.strip() or self.name
 
 
 @dataclass
@@ -243,7 +254,7 @@ class PlotEngine:
             )
             ax.set_xticks([])
             ax.set_yticks([])
-            self.figure.tight_layout(pad=1.6)
+            self.figure.tight_layout(pad=0.8 if len(self._ordered_axis_keys) >= 3 else 1.4)
             return
 
         selected = [c for c in settings.curves if c.visible]
@@ -260,7 +271,7 @@ class PlotEngine:
             )
             ax.set_title(settings.title or dataset.file_path.name, color=palette["fg"], fontsize=13, fontweight="bold", pad=12)
             ax.grid(settings.show_grid, color=palette["grid"], linestyle="--", linewidth=0.7, alpha=0.8)
-            self.figure.tight_layout(pad=1.6)
+            self.figure.tight_layout(pad=0.8 if len(self._ordered_axis_keys) >= 3 else 1.4)
             return
 
         df = dataset.dataframe
@@ -286,6 +297,8 @@ class PlotEngine:
             curves_by_axis.setdefault(axis_key, []).append(curve)
 
         ordered_axis_keys = sorted(curves_by_axis.keys(), key=self._axis_sort_key)
+        compact_multi_y = len(ordered_axis_keys) >= 3
+        y_outward_step = 44 if compact_multi_y else 52
         axis_map: dict[str, Axes] = {}
         for idx, axis_key in enumerate(ordered_axis_keys):
             if idx == 0:
@@ -298,7 +311,7 @@ class PlotEngine:
                 target_ax.spines["bottom"].set_visible(False)
                 target_ax.spines["right"].set_visible(True)
                 if idx >= 2:
-                    target_ax.spines["right"].set_position(("outward", 62 * (idx - 1)))
+                    target_ax.spines["right"].set_position(("outward", y_outward_step * (idx - 1)))
                 self.all_axes.append(target_ax)
             axis_map[axis_key] = target_ax
 
@@ -332,7 +345,7 @@ class PlotEngine:
                 line = target_ax.plot(
                     x_plot,
                     y_plot,
-                    label=curve.name,
+                    label=curve.label,
                     color=curve.color,
                     linewidth=actual_lw,
                     linestyle=linestyle,
@@ -348,21 +361,36 @@ class PlotEngine:
 
         # Mise en forme des libellés et couleurs pour chaque axe Y actif
         is_dark = settings.theme == "Sombre Élégant"
+        is_pub = settings.theme == "Publication Scientifique"
+        axis_lang = "en" if is_pub else "fr"
+        pub_grey = "#374151"
         for idx, axis_key in enumerate(ordered_axis_keys):
             target_ax = axis_map[axis_key]
             axis_curves = plotted_per_axis.get(axis_key, [])
             units = list(dict.fromkeys(c.unit.strip() for c in axis_curves if c.unit.strip()))
             unique_colors = list(dict.fromkeys(c.color for c in axis_curves))
 
-            base_axis_hex = unique_colors[0] if len(unique_colors) == 1 else get_axis_base_color(axis_key)
-            axis_color = self._readable_axis_color(base_axis_hex, is_dark)
+            if is_pub:
+                axis_color = pub_grey
+            else:
+                base_axis_hex = unique_colors[0] if len(unique_colors) == 1 else get_axis_base_color(axis_key)
+                axis_color = self._readable_axis_color(base_axis_hex, is_dark)
             spine_side = "left" if idx == 0 else "right"
             target_ax.spines[spine_side].set_color(axis_color)
-            target_ax.spines[spine_side].set_linewidth(1.3)
-            target_ax.tick_params(axis="y", colors=axis_color, labelsize=9.5)
+            target_ax.spines[spine_side].set_linewidth(1.15 if compact_multi_y else 1.3)
+            y_tick_size = 8.5 if compact_multi_y else 9.5
+            y_tick_pad = 2.0 if compact_multi_y else 3.5
+            y_tick_len = 3.0 if compact_multi_y else 3.5
+            target_ax.tick_params(
+                axis="y",
+                colors=axis_color,
+                labelsize=y_tick_size,
+                pad=y_tick_pad,
+                length=y_tick_len,
+            )
 
             if units:
-                unit_labels = [get_unit_display_label(u) for u in units]
+                unit_labels = [get_unit_display_label(u, lang=axis_lang) for u in units]
                 unit_str = ", ".join(unit_labels)
                 if len(ordered_axis_keys) == 1 and settings.y_label.strip() and settings.y_label.strip() != "Valeurs":
                     y_lbl = f"{settings.y_label.strip()} ({', '.join(units)})"
@@ -370,11 +398,14 @@ class PlotEngine:
                     y_lbl = unit_str
             else:
                 if len(ordered_axis_keys) == 1:
-                    y_lbl = settings.y_label.strip() or "Valeurs"
+                    raw_y = settings.y_label.strip()
+                    y_lbl = ("Values" if (is_pub and (not raw_y or raw_y == "Valeurs")) else (raw_y or "Valeurs"))
                 else:
                     y_lbl = axis_key
 
-            target_ax.set_ylabel(y_lbl, color=axis_color, fontsize=10.5, labelpad=8)
+            y_lbl_size = 9.2 if compact_multi_y else 10.5
+            y_lbl_pad = 3.0 if compact_multi_y else 8.0
+            target_ax.set_ylabel(y_lbl, color=axis_color, fontsize=y_lbl_size, labelpad=y_lbl_pad)
 
         # Mémorise les limites automatiques exactes des courbes de données (avant tendances/annotations)
         if plotted_any:
@@ -418,7 +449,9 @@ class PlotEngine:
             fontweight="bold",
             pad=title_pad,
         )
-        ax.set_xlabel(settings.x_label.strip() or default_x_label, color=palette["fg"], fontsize=10.5, labelpad=8)
+        x_lbl_default = translate_x_label_en(default_x_label) if is_pub else default_x_label
+        x_lbl_final = settings.x_label.strip() or x_lbl_default
+        ax.set_xlabel(x_lbl_final, color=pub_grey if is_pub else palette["fg"], fontsize=10.5, labelpad=8)
 
         if settings.show_grid:
             ax.grid(True, which="major", color=palette["grid"], linestyle="--", linewidth=0.75, alpha=0.85)
@@ -434,7 +467,7 @@ class PlotEngine:
             self._apply_annotations(settings, palette)
             self.update_curve_highlight(settings.selected_curve, settings.theme)
 
-        self.figure.tight_layout(pad=1.6)
+        self.figure.tight_layout(pad=0.8 if compact_multi_y else 1.4)
 
     def update_presentation(self, dataset: Optional[CsvDataset], settings: PlotSettings) -> bool:
         """Met à jour la présentation (titre, axes, style, tracé, grille, thème) sans réinitialiser les zooms."""
@@ -460,30 +493,46 @@ class PlotEngine:
         linestyle = "-" if settings.style_mode in ("Lignes", "Lignes + Points") else "None"
         marker = "o" if settings.style_mode in ("Points", "Lignes + Points") else "None"
         ms = settings.marker_size if marker != "None" else 0.0
+        cfg_by_name = {c.name: c for c in settings.curves}
         updated_artists: list[tuple[CurveConfig, Line2D, Axes, float]] = []
         for curve, line, target_ax, _ in self._curve_artists:
+            fresh_cfg = cfg_by_name.get(curve.name, curve)
             actual_lw = settings.line_width if linestyle != "None" else 0.0
             line.set_linestyle(linestyle)
             line.set_marker(marker)
             line.set_markersize(ms)
             line.set_linewidth(actual_lw)
-            updated_artists.append((curve, line, target_ax, actual_lw))
+            line.set_label(fresh_cfg.label)
+            updated_artists.append((fresh_cfg, line, target_ax, actual_lw))
         self._curve_artists = updated_artists
 
+        is_pub = settings.theme == "Publication Scientifique"
+        axis_lang = "en" if is_pub else "fr"
+        pub_grey = "#374151"
+        compact_multi_y = len(self._ordered_axis_keys) >= 3
         for idx, axis_key in enumerate(self._ordered_axis_keys):
             target_ax = self.axis_map.get(axis_key, ax)
             axis_curves = self._plotted_per_axis.get(axis_key, [])
             units = list(dict.fromkeys(c.unit.strip() for c in axis_curves if c.unit.strip()))
             unique_colors = list(dict.fromkeys(c.color for c in axis_curves))
 
-            base_axis_hex = unique_colors[0] if len(unique_colors) == 1 else get_axis_base_color(axis_key)
-            axis_color = self._readable_axis_color(base_axis_hex, is_dark)
+            if is_pub:
+                axis_color = pub_grey
+            else:
+                base_axis_hex = unique_colors[0] if len(unique_colors) == 1 else get_axis_base_color(axis_key)
+                axis_color = self._readable_axis_color(base_axis_hex, is_dark)
             spine_side = "left" if idx == 0 else "right"
             target_ax.spines[spine_side].set_color(axis_color)
-            target_ax.tick_params(axis="y", colors=axis_color, labelsize=9.5)
+            target_ax.tick_params(
+                axis="y",
+                colors=axis_color,
+                labelsize=8.5 if compact_multi_y else 9.5,
+                pad=2.0 if compact_multi_y else 3.5,
+                length=3.0 if compact_multi_y else 3.5,
+            )
 
             if units:
-                unit_labels = [get_unit_display_label(u) for u in units]
+                unit_labels = [get_unit_display_label(u, lang=axis_lang) for u in units]
                 unit_str = ", ".join(unit_labels)
                 if len(self._ordered_axis_keys) == 1 and settings.y_label.strip() and settings.y_label.strip() != "Valeurs":
                     y_lbl = f"{settings.y_label.strip()} ({', '.join(units)})"
@@ -491,10 +540,16 @@ class PlotEngine:
                     y_lbl = unit_str
             else:
                 if len(self._ordered_axis_keys) == 1:
-                    y_lbl = settings.y_label.strip() or "Valeurs"
+                    raw_y = settings.y_label.strip()
+                    y_lbl = ("Values" if (is_pub and (not raw_y or raw_y == "Valeurs")) else (raw_y or "Valeurs"))
                 else:
                     y_lbl = axis_key
-            target_ax.set_ylabel(y_lbl, color=axis_color, fontsize=10.5, labelpad=8)
+            target_ax.set_ylabel(
+                y_lbl,
+                color=axis_color,
+                fontsize=9.2 if compact_multi_y else 10.5,
+                labelpad=3.0 if compact_multi_y else 8.0,
+            )
 
         if settings.show_grid:
             ax.grid(True, which="major", color=palette["grid"], linestyle="--", linewidth=0.75, alpha=0.85)
@@ -511,7 +566,13 @@ class PlotEngine:
             fontweight="bold",
             pad=title_pad,
         )
-        ax.set_xlabel(settings.x_label.strip() or self._default_x_label, color=palette["fg"], fontsize=10.5, labelpad=8)
+        x_lbl_default = translate_x_label_en(self._default_x_label) if is_pub else self._default_x_label
+        ax.set_xlabel(
+            settings.x_label.strip() or x_lbl_default,
+            color=pub_grey if is_pub else palette["fg"],
+            fontsize=10.5,
+            labelpad=8,
+        )
 
         if settings.selected_interval is not None:
             self.set_interval_highlight(settings.selected_interval, settings.theme)
@@ -526,7 +587,7 @@ class PlotEngine:
             fontweight="bold",
             pad=title_pad,
         )
-        self.figure.tight_layout(pad=1.6)
+        self.figure.tight_layout(pad=0.8 if compact_multi_y else 1.4)
         return True
 
     def _apply_legend(self, settings: PlotSettings, palette: dict[str, str], axis_count: int) -> float:
@@ -606,7 +667,7 @@ class PlotEngine:
                 fontweight="bold",
                 pad=title_pad,
             )
-        self.figure.tight_layout(pad=1.6)
+        self.figure.tight_layout(pad=0.8 if len(self._ordered_axis_keys) >= 3 else 1.4)
 
     @staticmethod
     def _trendline_style(trend_type: str) -> str:
@@ -774,7 +835,7 @@ class PlotEngine:
                 fontweight="bold",
                 pad=title_pad,
             )
-        self.figure.tight_layout(pad=1.6)
+        self.figure.tight_layout(pad=0.8 if len(self._ordered_axis_keys) >= 3 else 1.4)
 
     def _apply_annotations(self, settings: PlotSettings, palette: dict[str, str]) -> None:
         """Dessine lignes verticales, horizontales et zones de texte sans altérer le zoom."""

@@ -8,10 +8,10 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 
-# Builds & exécutables
+# Builds temporaires PyInstaller (le package ZIP final est suivi dans Git)
 build/
 dist/
-*.spec
+Release_Graf_Py/
 
 # IDE / OS
 .vscode/

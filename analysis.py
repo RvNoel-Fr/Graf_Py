@@ -82,6 +82,7 @@ class TrendlineResult:
     use_interval: bool = False
     scope: TrendScope = "full"
     tau: Optional[float] = None
+    tau_unit: str = ""
     y0: Optional[float] = None
     y_inf: Optional[float] = None
     tau_point: Optional[tuple[object, float]] = None
@@ -638,6 +639,7 @@ def compute_trendline(
             use_interval=use_interval,
             scope=eff_scope,
             tau=tau_val,
+            tau_unit=unit_clean,
             y0=y0_val,
             y_inf=y_inf_val,
             tau_point=tau_point,
@@ -647,7 +649,10 @@ def compute_trendline(
 
 
 def format_trendline_legend(trend: TrendlineResult) -> str:
-    """Construit le libellé de légende d'une courbe de tendance avec équation et R²."""
+    """Construit le libellé de légende d'une courbe de tendance."""
+    if trend.trend_type == "time_constant" and trend.tau is not None:
+        unit_sfx = f" {trend.tau_unit}" if trend.tau_unit else ""
+        return f"{trend.channel_name} [τ(63.2%)={_fmt_coeff(trend.tau)}{unit_sfx}]"
     type_lbl = TREND_TYPE_LABELS.get(trend.trend_type, trend.trend_type)
     if trend.trend_type == "polynomial":
         type_lbl = f"Poly. deg.{trend.degree}"
