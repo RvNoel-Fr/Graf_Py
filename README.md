@@ -1,6 +1,8 @@
 # Graf_Py — Visualiseur & Analyseur de Courbes CSV
 
-Application Python avec interface graphique (**PySide6** + **Matplotlib**) dédiée à la lecture, la visualisation multi-axes, l'annotation interactive et l'export haute résolution de fichiers CSV multi-voies (jusqu'à 30+ colonnes).
+Application Python avec interface graphique (**PySide6** + **Matplotlib**) dédiée à la lecture, la visualisation multi-axes, l'annotation interactive, les courbes de tendance (dont constante de temps $\tau$) et l'export haute résolution de fichiers CSV multi-voies (jusqu'à 30+ colonnes).
+
+> **Manuel utilisateur complet** : consultez [GUIDE_UTILISATION.md](GUIDE_UTILISATION.md) pour la prise en main pas à pas, le détail de chaque outil et le tableau des raccourcis souris/clavier.
 
 ---
 
@@ -35,7 +37,8 @@ D:\Antigravity\Graf_Py\.venv\Scripts\python.exe D:\Antigravity\Graf_Py\test_graf
 | `analysis.py` | Statistiques descriptives (`compute_descriptive_stats`), calculs sur intervalle (`compute_interval_stats` : moyenne, min, max, pente, $R^2$), courbes de tendance (`compute_trendline` : linéaire, polynomiale, exponentielle, moyenne mobile) et formatage tableur `;`. |
 | `styles.py` | Feuilles de style QSS claire (`LIGHT_QSS`) et sombre (`DARK_QSS`). |
 | `exemple_mesures.csv` | Jeu de données d'exemple multi-voies (`;` et décimale `,`). |
-| `test_graf_py.py` | Suite de 14 tests automatisés (`unittest`). |
+| `GUIDE_UTILISATION.md` | Manuel d'utilisation pas à pas (fonctionnalités, tendances, constante de temps $\tau$, raccourcis). |
+| `test_graf_py.py` | Suite de 15 tests automatisés (`unittest`). |
 
 ---
 
