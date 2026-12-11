@@ -500,6 +500,8 @@ class GrafPyTests(unittest.TestCase):
             )
         )
         self.assertIn("Voie : Pression (bar)", win.coord_label.text())
+        self.assertIn("Y2 =", win.coord_label.text())
+        self.assertIn("bar", win.coord_label.text())
 
         # Clic gauche sur la courbe -> sélection visuelle + ligne sélectionnée dans le tableau + zoom conservé
         win._on_mouse_press(
@@ -846,6 +848,150 @@ class GrafPyTests(unittest.TestCase):
         self.assertEqual(win.plot_engine.axis_map["y1"].get_ylabel(), "Température (°C)")
         self.assertEqual(win.plot_engine.axis_map["y2"].get_ylabel(), "Pression (bar)")
         self.assertEqual(win.plot_engine.axes.get_xlabel(), "Temps (heure)")
+        win.close()
+
+    def test_y_axis_context_menu_typography_global_and_default_1px_width(self) -> None:
+        from matplotlib.colors import to_hex
+
+        sample = Path(__file__).parent / "exemple_mesures.csv"
+        win = MainWindow(initial_csv=sample)
+        win.canvas.draw()
+
+        # 1) Épaisseur par défaut des tracés = 1.0 px
+        self.assertEqual(win.spin_width.value(), 1.0)
+        for _, line, _, lw in win.plot_engine._curve_artists:
+            self.assertAlmostEqual(lw, 1.0, places=5)
+            self.assertAlmostEqual(line.get_linewidth(), 1.0, places=5)
+
+        ax1 = win.plot_engine.axis_map["y1"]
+        ax2 = win.plot_engine.axis_map["y2"]
+        ax1.set_xlim(10.0, 45.0)
+        ax1.set_ylim(22.0, 75.0)
+        ax2.set_ylim(1.05, 1.80)
+        win.canvas.draw()
+
+        orig_y1_color = to_hex(ax1.yaxis.label.get_color())
+        orig_y2_color = to_hex(ax2.yaxis.label.get_color())
+        self.assertNotEqual(orig_y1_color, orig_y2_color)
+
+        # 2) Détection du clic droit sur y1 (hors intérieur du graphe) et sur y2
+        renderer = win.canvas.get_renderer()
+        bbox_y1 = ax1.yaxis.get_tightbbox(renderer)
+        bbox_y2 = ax2.yaxis.get_tightbbox(renderer)
+        ev_y1 = SimpleNamespace(
+            inaxes=None,
+            button=3,
+            x=float((bbox_y1.x0 + bbox_y1.x1) / 2.0),
+            y=float((bbox_y1.y0 + bbox_y1.y1) / 2.0),
+        )
+        ev_y2 = SimpleNamespace(
+            inaxes=None,
+            button=3,
+            x=float((bbox_y2.x0 + bbox_y2.x1) / 2.0),
+            y=float((bbox_y2.y0 + bbox_y2.y1) / 2.0),
+        )
+        self.assertEqual(win._hit_test_y_axis(ev_y1), "y1")
+        self.assertEqual(win._hit_test_y_axis(ev_y2), "y2")
+
+        # Le menu contextuel d'axe propose police, taille des titres et taille des valeurs
+        axis_menu = win._build_axis_context_menu("y1")
+        menu_titles = [a.text() for a in axis_menu.actions()]
+        self.assertIn("Police des axes", menu_titles)
+        self.assertIn("Taille des titres d'axes", menu_titles)
+        self.assertIn("Taille des valeurs (graduations)", menu_titles)
+
+        # 3) Application de la police et des tailles à TOUS les axes sans changer les couleurs ni le zoom
+        win._set_axis_font_family("Arial")
+        win._set_axis_label_size(14.0)
+        win._set_axis_tick_size(11.0)
+        win.canvas.draw()
+
+        self.assertAlmostEqual(ax1.yaxis.label.get_fontsize(), 14.0, places=3)
+        self.assertAlmostEqual(ax2.yaxis.label.get_fontsize(), 14.0, places=3)
+        self.assertAlmostEqual(ax1.xaxis.label.get_fontsize(), 14.0, places=3)
+        self.assertIn("Arial", ax1.yaxis.label.get_fontfamily())
+        self.assertIn("Arial", ax2.yaxis.label.get_fontfamily())
+        self.assertIn("Arial", ax1.xaxis.label.get_fontfamily())
+        self.assertAlmostEqual(ax1.get_yticklabels()[0].get_fontsize(), 11.0, places=3)
+        self.assertAlmostEqual(ax2.get_yticklabels()[0].get_fontsize(), 11.0, places=3)
+        self.assertAlmostEqual(ax1.get_xticklabels()[0].get_fontsize(), 11.0, places=3)
+
+        # Couleurs de chaque axe strictement préservées
+        self.assertEqual(to_hex(ax1.yaxis.label.get_color()), orig_y1_color)
+        self.assertEqual(to_hex(ax2.yaxis.label.get_color()), orig_y2_color)
+
+        # Limites zoomées strictement préservées
+        self.assertEqual(tuple(round(v, 4) for v in ax1.get_xlim()), (10.0, 45.0))
+        self.assertEqual(tuple(round(v, 4) for v in ax1.get_ylim()), (22.0, 75.0))
+        self.assertEqual(tuple(round(v, 4) for v in ax2.get_ylim()), (1.05, 1.80))
+        win.close()
+
+    def test_multi_color_saved_intervals_and_auto_keep(self) -> None:
+        sample = Path(__file__).parent / "exemple_mesures.csv"
+        win = MainWindow(initial_csv=sample)
+        win.canvas.draw()
+        ax = win.plot_engine.axes
+
+        # 1) Premier intervalle (bleu par défaut) via mode sélection
+        win.btn_interval_mode.setChecked(True)
+        win._on_mouse_press(SimpleNamespace(inaxes=ax, button=1, xdata=5.0, ydata=30.0, x=50.0, y=50.0))
+        win._on_mouse_move(SimpleNamespace(inaxes=ax, button=1, xdata=20.0, ydata=30.0, x=150.0, y=50.0))
+        win._on_mouse_release(SimpleNamespace(inaxes=ax, button=1, xdata=20.0, ydata=30.0, x=150.0, y=50.0))
+        self.assertEqual(win.selected_interval, (5.0, 20.0))
+        self.assertEqual(win.active_interval_color, "#2563EB")
+
+        # Conservation manuelle du 1er intervalle -> couleur suivante préparée, pas de double tracé
+        saved1 = win.keep_current_interval()
+        self.assertIsNotNone(saved1)
+        self.assertEqual(saved1.color, "#2563EB")
+        self.assertEqual(len(win.saved_intervals), 1)
+        self.assertEqual(len(win.plot_engine._interval_artists), 3)  # 1 span + 2 lignes
+        self.assertNotEqual(win.active_interval_color, "#2563EB")
+
+        # 2) Deuxième intervalle -> tracé dans une nouvelle couleur tout en conservant le 1er
+        win._on_mouse_press(SimpleNamespace(inaxes=ax, button=1, xdata=25.0, ydata=30.0, x=200.0, y=50.0))
+        win._on_mouse_move(SimpleNamespace(inaxes=ax, button=1, xdata=40.0, ydata=30.0, x=300.0, y=50.0))
+        win._on_mouse_release(SimpleNamespace(inaxes=ax, button=1, xdata=40.0, ydata=30.0, x=300.0, y=50.0))
+        self.assertEqual(win.selected_interval, (25.0, 40.0))
+        color2 = win.active_interval_color
+        self.assertNotEqual(color2, saved1.color)
+        self.assertEqual(len(win.plot_engine._interval_artists), 6)  # 2 intervalles visibles
+
+        # 3) Mode conservation automatique -> un 3e glisser conserve le 2e et utilise une 3e couleur
+        win.interval_dialog.chk_keep_intervals.setChecked(True)
+        win._on_mouse_press(SimpleNamespace(inaxes=ax, button=1, xdata=45.0, ydata=30.0, x=350.0, y=50.0))
+        win._on_mouse_move(SimpleNamespace(inaxes=ax, button=1, xdata=55.0, ydata=30.0, x=420.0, y=50.0))
+        win._on_mouse_release(SimpleNamespace(inaxes=ax, button=1, xdata=55.0, ydata=30.0, x=420.0, y=50.0))
+        self.assertEqual(len(win.saved_intervals), 2)
+        self.assertEqual(win.saved_intervals[1].color, color2)
+        self.assertNotIn(win.active_interval_color, (saved1.color, color2))
+        self.assertEqual(len(win.plot_engine._interval_artists), 9)  # 3 intervalles visibles
+
+        # Onglet Statistiques des voies : tableau des intervalles avec code couleur pour chaque jeu
+        checked_count = sum(1 for v in win.curve_checked.values() if v)
+        self.assertEqual(win.table_interval_stats.rowCount(), 3 * checked_count)
+        col_labels = {
+            win.table_interval_stats.item(r, 0).text()
+            for r in range(win.table_interval_stats.rowCount())
+        }
+        self.assertIn("#1 Bleu", col_labels)
+        self.assertIn("#2 Vert", col_labels)
+        self.assertIn("#3 Ambre", col_labels)
+
+        win.copy_all_intervals_to_clipboard()
+        clip_all = QApplication.clipboard().text()
+        self.assertIn("Couleur;Intervalle;Voie;Points;Moyenne;Min;Max;Pente;R²", clip_all)
+        self.assertIn("#1 Bleu;", clip_all)
+        self.assertIn("#2 Vert;", clip_all)
+        self.assertIn("#3 Ambre;", clip_all)
+
+        # Effacement complet
+        win.clear_interval()
+        self.assertEqual(len(win.saved_intervals), 0)
+        self.assertIsNone(win.selected_interval)
+        self.assertEqual(len(win.plot_engine._interval_artists), 0)
+        self.assertEqual(win.table_interval_stats.rowCount(), 0)
+        self.assertEqual(win.active_interval_color, "#2563EB")
         win.close()
 
 

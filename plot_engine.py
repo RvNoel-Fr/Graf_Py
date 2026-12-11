@@ -31,6 +31,27 @@ from csv_loader import (
 PlotThemeName = Literal["Clair Moderne", "Publication Scientifique", "Sombre Élégant"]
 LineStyleMode = Literal["Lignes", "Points", "Lignes + Points"]
 
+INTERVAL_PALETTE: tuple[str, ...] = (
+    "#2563EB",  # Bleu (par défaut)
+    "#10B981",  # Vert émeraude
+    "#F59E0B",  # Ambre
+    "#8B5CF6",  # Violet
+    "#EC4899",  # Rose
+    "#06B6D4",  # Cyan
+    "#EF4444",  # Rouge
+    "#84CC16",  # Vert lime
+)
+
+
+@dataclass
+class SavedInterval:
+    """Intervalle conservé sur le graphique avec sa propre couleur."""
+
+    x_min: float
+    x_max: float
+    color: str = "#2563EB"
+    label: str = ""
+
 
 @dataclass
 class CurveConfig:
@@ -39,7 +60,7 @@ class CurveConfig:
     name: str
     color: str
     visible: bool = True
-    line_width: float = 2.0
+    line_width: float = 1.0
     unit: str = ""
     y_axis: str = "y1"
     display_name: str = ""
@@ -112,7 +133,7 @@ class PlotSettings:
     y_label: str = "Valeurs"
     theme: PlotThemeName = "Clair Moderne"
     style_mode: LineStyleMode = "Lignes"
-    line_width: float = 2.0
+    line_width: float = 1.0
     marker_size: float = 4.5
     show_grid: bool = True
     show_legend: bool = True
@@ -120,10 +141,15 @@ class PlotSettings:
     legend_manual_xy: Optional[tuple[float, float]] = None
     legend_font_size: float = 9.0
     legend_font_color: Optional[str] = None
+    axis_font_family: Optional[str] = None
+    axis_label_size: Optional[float] = None
+    axis_tick_size: Optional[float] = None
     curves: list[CurveConfig] = field(default_factory=list)
     trendlines: list[TrendlineResult] = field(default_factory=list)
     show_trendline_equations: bool = True
     selected_interval: Optional[tuple[float, float]] = None
+    active_interval_color: Optional[str] = None
+    saved_intervals: list[SavedInterval] = field(default_factory=list)
     vlines: list[VerticalLineAnnotation] = field(default_factory=list)
     hlines: list[HorizontalLineAnnotation] = field(default_factory=list)
     text_annotations: list[TextAnnotation] = field(default_factory=list)
@@ -378,7 +404,7 @@ class PlotEngine:
             spine_side = "left" if idx == 0 else "right"
             target_ax.spines[spine_side].set_color(axis_color)
             target_ax.spines[spine_side].set_linewidth(1.15 if compact_multi_y else 1.3)
-            y_tick_size = 8.5 if compact_multi_y else 9.5
+            y_tick_size = settings.axis_tick_size if settings.axis_tick_size is not None else (8.5 if compact_multi_y else 9.5)
             y_tick_pad = 2.0 if compact_multi_y else 3.5
             y_tick_len = 3.0 if compact_multi_y else 3.5
             target_ax.tick_params(
@@ -403,9 +429,18 @@ class PlotEngine:
                 else:
                     y_lbl = axis_key
 
-            y_lbl_size = 9.2 if compact_multi_y else 10.5
+            y_lbl_size = settings.axis_label_size if settings.axis_label_size is not None else (9.2 if compact_multi_y else 10.5)
             y_lbl_pad = 3.0 if compact_multi_y else 8.0
-            target_ax.set_ylabel(y_lbl, color=axis_color, fontsize=y_lbl_size, labelpad=y_lbl_pad)
+            font_fam = settings.axis_font_family or mpl.rcParams["font.family"]
+            target_ax.set_ylabel(
+                y_lbl,
+                color=axis_color,
+                fontsize=y_lbl_size,
+                labelpad=y_lbl_pad,
+                fontfamily=font_fam,
+            )
+            for tick_lbl in target_ax.get_yticklabels():
+                tick_lbl.set_fontfamily(font_fam)
 
         # Mémorise les limites automatiques exactes des courbes de données (avant tendances/annotations)
         if plotted_any:
@@ -451,15 +486,32 @@ class PlotEngine:
         )
         x_lbl_default = translate_x_label_en(default_x_label) if is_pub else default_x_label
         x_lbl_final = settings.x_label.strip() or x_lbl_default
-        ax.set_xlabel(x_lbl_final, color=pub_grey if is_pub else palette["fg"], fontsize=10.5, labelpad=8)
+        x_font_fam = settings.axis_font_family or mpl.rcParams["font.family"]
+        x_lbl_size = settings.axis_label_size if settings.axis_label_size is not None else 10.5
+        x_tick_size = settings.axis_tick_size if settings.axis_tick_size is not None else 9.5
+        ax.tick_params(axis="x", colors=palette["muted"], labelsize=x_tick_size)
+        for tick_lbl in ax.get_xticklabels():
+            tick_lbl.set_fontfamily(x_font_fam)
+        ax.set_xlabel(
+            x_lbl_final,
+            color=pub_grey if is_pub else palette["fg"],
+            fontsize=x_lbl_size,
+            labelpad=8,
+            fontfamily=x_font_fam,
+        )
 
         if settings.show_grid:
             ax.grid(True, which="major", color=palette["grid"], linestyle="--", linewidth=0.75, alpha=0.85)
             ax.minorticks_on()
             ax.grid(True, which="minor", color=palette["grid"], linestyle=":", linewidth=0.45, alpha=0.45)
 
-        if settings.selected_interval is not None and plotted_any:
-            self.set_interval_highlight(settings.selected_interval, settings.theme)
+        if (settings.selected_interval is not None or settings.saved_intervals) and plotted_any:
+            self.set_interval_highlight(
+                settings.selected_interval,
+                settings.theme,
+                saved_intervals=settings.saved_intervals,
+                active_color=settings.active_interval_color,
+            )
 
         if plotted_any:
             self._ordered_axis_keys = ordered_axis_keys
@@ -488,7 +540,11 @@ class PlotEngine:
             ax.spines["right"].set_visible(settings.theme == "Publication Scientifique")
             ax.spines["right"].set_color(palette["spine"])
 
-        ax.tick_params(axis="x", colors=palette["muted"], labelsize=9.5)
+        x_font_fam = settings.axis_font_family or mpl.rcParams["font.family"]
+        x_tick_size = settings.axis_tick_size if settings.axis_tick_size is not None else 9.5
+        ax.tick_params(axis="x", colors=palette["muted"], labelsize=x_tick_size)
+        for tick_lbl in ax.get_xticklabels():
+            tick_lbl.set_fontfamily(x_font_fam)
 
         linestyle = "-" if settings.style_mode in ("Lignes", "Lignes + Points") else "None"
         marker = "o" if settings.style_mode in ("Points", "Lignes + Points") else "None"
@@ -523,10 +579,11 @@ class PlotEngine:
                 axis_color = self._readable_axis_color(base_axis_hex, is_dark)
             spine_side = "left" if idx == 0 else "right"
             target_ax.spines[spine_side].set_color(axis_color)
+            y_tick_size = settings.axis_tick_size if settings.axis_tick_size is not None else (8.5 if compact_multi_y else 9.5)
             target_ax.tick_params(
                 axis="y",
                 colors=axis_color,
-                labelsize=8.5 if compact_multi_y else 9.5,
+                labelsize=y_tick_size,
                 pad=2.0 if compact_multi_y else 3.5,
                 length=3.0 if compact_multi_y else 3.5,
             )
@@ -544,12 +601,16 @@ class PlotEngine:
                     y_lbl = ("Values" if (is_pub and (not raw_y or raw_y == "Valeurs")) else (raw_y or "Valeurs"))
                 else:
                     y_lbl = axis_key
+            y_lbl_size = settings.axis_label_size if settings.axis_label_size is not None else (9.2 if compact_multi_y else 10.5)
             target_ax.set_ylabel(
                 y_lbl,
                 color=axis_color,
-                fontsize=9.2 if compact_multi_y else 10.5,
+                fontsize=y_lbl_size,
                 labelpad=3.0 if compact_multi_y else 8.0,
+                fontfamily=x_font_fam,
             )
+            for tick_lbl in target_ax.get_yticklabels():
+                tick_lbl.set_fontfamily(x_font_fam)
 
         if settings.show_grid:
             ax.grid(True, which="major", color=palette["grid"], linestyle="--", linewidth=0.75, alpha=0.85)
@@ -567,15 +628,22 @@ class PlotEngine:
             pad=title_pad,
         )
         x_lbl_default = translate_x_label_en(self._default_x_label) if is_pub else self._default_x_label
+        x_lbl_size = settings.axis_label_size if settings.axis_label_size is not None else 10.5
         ax.set_xlabel(
             settings.x_label.strip() or x_lbl_default,
             color=pub_grey if is_pub else palette["fg"],
-            fontsize=10.5,
+            fontsize=x_lbl_size,
             labelpad=8,
+            fontfamily=x_font_fam,
         )
 
-        if settings.selected_interval is not None:
-            self.set_interval_highlight(settings.selected_interval, settings.theme)
+        if settings.selected_interval is not None or settings.saved_intervals:
+            self.set_interval_highlight(
+                settings.selected_interval,
+                settings.theme,
+                saved_intervals=settings.saved_intervals,
+                active_color=settings.active_interval_color,
+            )
         self._apply_trendlines(settings, palette, preserve_limits=True)
         self._apply_annotations(settings, palette)
         self.update_curve_highlight(settings.selected_curve, settings.theme)
@@ -1095,8 +1163,10 @@ class PlotEngine:
         self,
         interval: Optional[tuple[float, float]],
         theme: PlotThemeName = "Clair Moderne",
+        saved_intervals: Optional[list[SavedInterval]] = None,
+        active_color: Optional[str] = None,
     ) -> None:
-        """Affiche ou met à jour la bande de sélection d'intervalle sur l'axe."""
+        """Affiche ou met à jour les bandes d'intervalles conservés et l'intervalle actif."""
         for artist in self._interval_artists:
             try:
                 artist.remove()
@@ -1104,11 +1174,29 @@ class PlotEngine:
                 pass
         self._interval_artists.clear()
 
+        if saved_intervals:
+            for sv in saved_intervals:
+                lo, hi = (sv.x_min, sv.x_max) if sv.x_min <= sv.x_max else (sv.x_max, sv.x_min)
+                col = sv.color or ("#38BDF8" if theme == "Sombre Élégant" else "#2563EB")
+                span = self.axes.axvspan(lo, hi, color=col, alpha=0.14, zorder=1)
+                line_left = self.axes.axvline(lo, color=col, linestyle="--", linewidth=1.3, alpha=0.85, zorder=4)
+                line_right = self.axes.axvline(hi, color=col, linestyle="--", linewidth=1.3, alpha=0.85, zorder=4)
+                self._interval_artists.extend([span, line_left, line_right])
+
         if interval is None:
             return
 
         low, high = min(interval), max(interval)
-        accent = "#38BDF8" if theme == "Sombre Élégant" else "#2563EB"
+        if saved_intervals and any(
+            abs(min(sv.x_min, sv.x_max) - low) <= 1e-12 and abs(max(sv.x_min, sv.x_max) - high) <= 1e-12
+            for sv in saved_intervals
+        ):
+            return
+
+        if active_color:
+            accent = active_color
+        else:
+            accent = "#38BDF8" if theme == "Sombre Élégant" else "#2563EB"
         span = self.axes.axvspan(low, high, color=accent, alpha=0.14, zorder=1)
         line_left = self.axes.axvline(low, color=accent, linestyle="--", linewidth=1.3, alpha=0.85, zorder=4)
         line_right = self.axes.axvline(high, color=accent, linestyle="--", linewidth=1.3, alpha=0.85, zorder=4)

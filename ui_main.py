@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFontDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -69,11 +70,13 @@ from csv_loader import (
     load_csv,
 )
 from plot_engine import (
+    INTERVAL_PALETTE,
     ArrowAnnotation,
     CurveConfig,
     HorizontalLineAnnotation,
     PlotEngine,
     PlotSettings,
+    SavedInterval,
     TextAnnotation,
     VerticalLineAnnotation,
 )
@@ -107,19 +110,37 @@ class IntervalResultsDialog(QDialog):
         self.txt_interval_results.setReadOnly(True)
         layout.addWidget(self.txt_interval_results, 1)
 
+        keep_row = QHBoxLayout()
+        keep_row.setSpacing(10)
+        self.chk_keep_intervals = QCheckBox(
+            "Conserver automatiquement les intervalles (chaque Ctrl + Glisser utilise une nouvelle couleur)"
+        )
+        keep_row.addWidget(self.chk_keep_intervals, 1)
+        self.lbl_saved_count = QLabel("")
+        self.lbl_saved_count.setProperty("class", "MutedLabel")
+        keep_row.addWidget(self.lbl_saved_count)
+        layout.addLayout(keep_row)
+
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
+        self.btn_keep_interval = QPushButton("Conserver ce tracé")
+        self.btn_keep_interval.setObjectName("PrimaryBtn")
+        self.btn_keep_interval.setToolTip(
+            "Conserve cet intervalle sur le graphique ; le prochain Ctrl + Glisser utilisera une autre couleur"
+        )
         self.btn_copy_interval = QPushButton("Copier dans le presse-papiers")
         self.btn_copy_interval.setObjectName("ExportBtn")
-        self.btn_clear_interval = QPushButton("Effacer l'intervalle")
+        self.btn_clear_interval = QPushButton("Effacer les intervalles")
         self.btn_close = QPushButton("Fermer")
 
+        btn_row.addWidget(self.btn_keep_interval)
         btn_row.addWidget(self.btn_copy_interval)
         btn_row.addStretch(1)
         btn_row.addWidget(self.btn_clear_interval)
         btn_row.addWidget(self.btn_close)
         layout.addLayout(btn_row)
 
+        self.btn_keep_interval.clicked.connect(lambda _=False: parent.keep_current_interval())
         self.btn_copy_interval.clicked.connect(lambda _=False: parent.copy_interval_to_clipboard())
         self.btn_clear_interval.clicked.connect(lambda _=False: parent.clear_interval())
         self.btn_close.clicked.connect(self.hide)
@@ -371,12 +392,17 @@ class MainWindow(QMainWindow):
         self.dark_ui = False
         self._updating_table = False
         self.selected_interval: Optional[tuple[float, float]] = None
+        self.saved_intervals: list[SavedInterval] = []
+        self.active_interval_color: str = INTERVAL_PALETTE[0]
         self._is_selecting_interval = False
         self._interval_anchor_x: float = 0.0
         self.legend_loc: str = "best"
         self.legend_manual_xy: Optional[tuple[float, float]] = None
         self.legend_font_size: float = 9.0
         self.legend_font_color: Optional[str] = None
+        self.axis_font_family: Optional[str] = None
+        self.axis_label_size: Optional[float] = None
+        self.axis_tick_size: Optional[float] = None
         self.vlines: list[VerticalLineAnnotation] = []
         self.hlines: list[HorizontalLineAnnotation] = []
         self.text_annotations: list[TextAnnotation] = []
@@ -655,7 +681,7 @@ class MainWindow(QMainWindow):
         self.spin_width = QDoubleSpinBox()
         self.spin_width.setRange(0.5, 6.0)
         self.spin_width.setSingleStep(0.5)
-        self.spin_width.setValue(2.0)
+        self.spin_width.setValue(1.0)
         self.spin_width.setSuffix(" px")
         mode_row.addWidget(self.combo_line_mode, 2)
         mode_row.addWidget(self.spin_width, 1)
@@ -715,18 +741,14 @@ class MainWindow(QMainWindow):
         graph_layout.addWidget(self.canvas, 1)
         tabs.addTab(graph_tab, "Graphique interactif")
 
-        # Onglet 2 : Résumé statistique (socle pour la suite)
+        # Onglet 2 : Résumé statistique (global + par intervalle sélectionné)
         stats_tab = QWidget()
         stats_layout = QVBoxLayout(stats_tab)
         stats_layout.setContentsMargins(12, 12, 12, 12)
         stats_layout.setSpacing(8)
 
-        stats_note = QLabel(
-            "Résumé statistique des voies cochées (socle extensible : les outils complets de calculs "
-            "statistiques avancés et de courbes de tendance s'intégreront ici)."
-        )
-        stats_note.setProperty("class", "MutedLabel")
-        stats_note.setWordWrap(True)
+        stats_note = QLabel("Statistiques descriptives globales des voies cochées :")
+        stats_note.setProperty("class", "SectionTitle")
         stats_layout.addWidget(stats_note)
 
         self.table_stats = QTableWidget(0, 8)
@@ -741,6 +763,32 @@ class MainWindow(QMainWindow):
         for col_idx in range(1, 8):
             stats_hdr.setSectionResizeMode(col_idx, QHeaderView.ResizeMode.ResizeToContents)
         stats_layout.addWidget(self.table_stats, 1)
+
+        int_hdr_row = QHBoxLayout()
+        lbl_int_stats = QLabel("Statistiques par intervalle sélectionné (avec code couleur)")
+        lbl_int_stats.setProperty("class", "SectionTitle")
+        int_hdr_row.addWidget(lbl_int_stats)
+        int_hdr_row.addStretch(1)
+        self.btn_copy_all_intervals = QPushButton("Copier tous les intervalles (tableur ;)")
+        self.btn_copy_all_intervals.setObjectName("ExportBtn")
+        self.btn_copy_all_intervals.setEnabled(False)
+        int_hdr_row.addWidget(self.btn_copy_all_intervals)
+        stats_layout.addLayout(int_hdr_row)
+
+        self.table_interval_stats = QTableWidget(0, 9)
+        self.table_interval_stats.setHorizontalHeaderLabels(
+            ["Couleur", "Intervalle", "Voie", "Points", "Moyenne", "Min", "Max", "Pente", "R²"]
+        )
+        self.table_interval_stats.setAlternatingRowColors(True)
+        self.table_interval_stats.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table_interval_stats.verticalHeader().setVisible(False)
+        int_hdr = self.table_interval_stats.horizontalHeader()
+        int_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        int_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        int_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        for col_idx in range(3, 9):
+            int_hdr.setSectionResizeMode(col_idx, QHeaderView.ResizeMode.ResizeToContents)
+        stats_layout.addWidget(self.table_interval_stats, 1)
 
         tabs.addTab(stats_tab, "Statistiques des voies")
         return tabs
@@ -762,6 +810,7 @@ class MainWindow(QMainWindow):
         self.btn_show_interval_popup.clicked.connect(lambda _=False: self._show_interval_popup())
         self.btn_clear_interval.clicked.connect(lambda _=False: self.clear_interval())
         self.btn_trendlines.clicked.connect(lambda _=False: self._show_trendlines_dialog())
+        self.btn_copy_all_intervals.clicked.connect(lambda _=False: self.copy_all_intervals_to_clipboard())
 
         self.edit_search.textChanged.connect(self._filter_channel_rows)
         self.btn_auto_axes.clicked.connect(lambda _=False: self._reassign_axes_from_units())
@@ -1189,10 +1238,15 @@ class MainWindow(QMainWindow):
             legend_manual_xy=self.legend_manual_xy,
             legend_font_size=self.legend_font_size,
             legend_font_color=self.legend_font_color,
+            axis_font_family=self.axis_font_family,
+            axis_label_size=self.axis_label_size,
+            axis_tick_size=self.axis_tick_size,
             curves=curves,
             trendlines=list(self.trendline_results),
             show_trendline_equations=self.show_trendline_equations,
             selected_interval=self.selected_interval,
+            active_interval_color=self.active_interval_color,
+            saved_intervals=list(self.saved_intervals),
             vlines=list(self.vlines),
             hlines=list(self.hlines),
             text_annotations=list(self.text_annotations),
@@ -1306,6 +1360,130 @@ class MainWindow(QMainWindow):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.table_stats.setItem(row_idx, col_idx, item)
             row_idx += 1
+        self._refresh_interval_stats_table()
+
+    @staticmethod
+    def _interval_color_name(hex_color: str) -> str:
+        names = {
+            "#2563EB": "Bleu",
+            "#38BDF8": "Bleu",
+            "#10B981": "Vert",
+            "#F59E0B": "Ambre",
+            "#8B5CF6": "Violet",
+            "#EC4899": "Rose",
+            "#06B6D4": "Cyan",
+            "#EF4444": "Rouge",
+            "#84CC16": "Lime",
+        }
+        return names.get(hex_color.upper(), hex_color)
+
+    def _collect_all_intervals_for_stats(self) -> list[SavedInterval]:
+        """Retourne tous les intervalles conservés + l'intervalle actif (sans doublon)."""
+        items: list[SavedInterval] = list(self.saved_intervals)
+        if self.selected_interval is not None:
+            lo, hi = min(self.selected_interval), max(self.selected_interval)
+            if abs(hi - lo) > 1e-15:
+                already = any(
+                    abs(min(sv.x_min, sv.x_max) - lo) <= 1e-12 and abs(max(sv.x_min, sv.x_max) - hi) <= 1e-12
+                    for sv in items
+                )
+                if not already:
+                    items.append(SavedInterval(x_min=lo, x_max=hi, color=self.active_interval_color))
+        return items
+
+    def _refresh_interval_stats_table(self) -> None:
+        self.table_interval_stats.setRowCount(0)
+        if self.dataset is None:
+            self.btn_copy_all_intervals.setEnabled(False)
+            return
+
+        intervals = self._collect_all_intervals_for_stats()
+        if not intervals:
+            self.btn_copy_all_intervals.setEnabled(False)
+            return
+
+        df = self.dataset.dataframe
+        pdt_val = self.spin_pdt_seconds.value()
+        x_vals, is_datetime_x, _, _ = compute_x_series(
+            self.dataset,
+            x_column=self.combo_x_axis.currentData(),
+            x_in_hours=self.chk_x_hours.isChecked(),
+            pdt_seconds=pdt_val if pdt_val > 0 else None,
+        )
+
+        row_idx = 0
+        for idx_int, sv in enumerate(intervals, start=1):
+            lo, hi = min(sv.x_min, sv.x_max), max(sv.x_min, sv.x_max)
+            if is_datetime_x:
+                x_range_str = (
+                    f"[{mdates.num2date(lo).strftime('%Y-%m-%d %H:%M:%S')} - "
+                    f"{mdates.num2date(hi).strftime('%Y-%m-%d %H:%M:%S')}]"
+                )
+            else:
+                x_range_str = f"[{lo:.5g} - {hi:.5g}]"
+
+            col_hex = sv.color or INTERVAL_PALETTE[0]
+            col_name = f"#{idx_int} {self._interval_color_name(col_hex)}"
+            pix = QPixmap(12, 12)
+            pix.fill(QColor(col_hex))
+            col_icon = QIcon(pix)
+
+            for ch in self.dataset.channels:
+                if not ch.is_numeric or not self.curve_checked.get(ch.name, False):
+                    continue
+                res = compute_interval_stats(
+                    channel_name=self._get_display_name(ch.name),
+                    x_values=x_vals,
+                    y_values=df[ch.name].to_numpy(dtype=float),
+                    x_min=lo,
+                    x_max=hi,
+                    is_datetime_x=is_datetime_x,
+                )
+                self.table_interval_stats.insertRow(row_idx)
+
+                col_item = QTableWidgetItem(col_icon, col_name)
+                col_item.setData(Qt.ItemDataRole.UserRole, col_hex)
+                self.table_interval_stats.setItem(row_idx, 0, col_item)
+
+                vals = [
+                    x_range_str,
+                    res.channel_name,
+                    str(res.point_count),
+                    f"{res.mean:.5g}" if res.mean is not None else "N/D",
+                    f"{res.minimum:.5g}" if res.minimum is not None else "N/D",
+                    f"{res.maximum:.5g}" if res.maximum is not None else "N/D",
+                    f"{res.slope:.5g}" if res.slope is not None else "N/D",
+                    f"{res.r_squared:.4f}" if res.r_squared is not None else "N/D",
+                ]
+                for offset, val in enumerate(vals, start=1):
+                    item = QTableWidgetItem(val)
+                    if offset >= 3:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    self.table_interval_stats.setItem(row_idx, offset, item)
+                row_idx += 1
+
+        self.btn_copy_all_intervals.setEnabled(row_idx > 0)
+
+    def copy_all_intervals_to_clipboard(self) -> None:
+        """Copie le tableau de tous les intervalles (avec couleur) au format tableur ';'."""
+        if self.table_interval_stats.rowCount() == 0:
+            return
+        dec_sep = self.dataset.decimal if self.dataset else "."
+        headers = ["Couleur", "Intervalle", "Voie", "Points", "Moyenne", "Min", "Max", "Pente", "R²"]
+        lines = [";".join(headers)]
+        for r in range(self.table_interval_stats.rowCount()):
+            row_cells: list[str] = []
+            for c in range(self.table_interval_stats.columnCount()):
+                item = self.table_interval_stats.item(r, c)
+                txt = item.text() if item is not None else ""
+                if dec_sep == "," and c in (1, 4, 5, 6, 7, 8):
+                    txt = txt.replace(".", ",")
+                row_cells.append(txt)
+            lines.append(";".join(row_cells))
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText("\n".join(lines))
+            self.status_bar.showMessage("Statistiques de tous les intervalles copiées (séparateur ';').", 4000)
 
     def _on_x_axis_changed(self) -> None:
         self._last_auto_limits.clear()
@@ -1352,11 +1530,16 @@ class MainWindow(QMainWindow):
             if self._arrow_mode is not None:
                 self._cancel_arrow_mode()
                 return
-            # Menu contextuel légende uniquement sur la légende ; menu graphique/courbe ailleurs
+            # Menu contextuel légende uniquement sur la légende ; menu axes Y sur les axes verticaux ; menu graphique/courbe ailleurs
             leg = self.plot_engine.legend_obj
             if leg is not None and leg.contains(event)[0]:
                 self._open_legend_context_menu()
                 return
+            if not getattr(self.toolbar, "mode", ""):
+                hit_y_axis = self._hit_test_y_axis(event)
+                if hit_y_axis is not None:
+                    self._open_axis_context_menu(hit_y_axis)
+                    return
             if event.inaxes in self.plot_engine.all_axes and not getattr(self.toolbar, "mode", ""):
                 hit_ann = self._hit_test_annotation(event)
                 if hit_ann is not None:
@@ -1415,11 +1598,18 @@ class MainWindow(QMainWindow):
                 elif self.toolbar.mode == "pan/zoom":
                     self.toolbar.pan()
 
+            if (
+                self.interval_dialog.chk_keep_intervals.isChecked()
+                and self.selected_interval is not None
+                and abs(self.selected_interval[1] - self.selected_interval[0]) > 1e-15
+            ):
+                self.keep_current_interval(update_plot=False)
+
+            self.active_interval_color = self._next_interval_color()
             self._is_selecting_interval = True
             self._interval_anchor_x = float(event.xdata)
             self.selected_interval = (self._interval_anchor_x, self._interval_anchor_x)
-            self.plot_engine.set_interval_highlight(self.selected_interval, self.combo_plot_theme.currentText())  # type: ignore[arg-type]
-            self.canvas.draw_idle()
+            self._refresh_interval_overlay()
             return
 
         # 2) Sélection et déplacement d'une annotation existante ou sélection d'une courbe
@@ -1459,12 +1649,19 @@ class MainWindow(QMainWindow):
             hovered_curve = self._hit_test_curve(event)
 
         if event.inaxes in self.plot_engine.all_axes and event.xdata is not None and event.ydata is not None:
-            if event.inaxes == self.plot_engine.axes:
-                y1_val = float(event.ydata)
+            if hovered_curve is not None:
+                curve_cfg, y_curve = hovered_curve
+                ax_lbl = (curve_cfg.y_axis or "y1").upper()
+                unit_sfx = f" {curve_cfg.unit}" if curve_cfg.unit else ""
+                self.coord_label.setText(
+                    f"Curseur : X = {event.xdata:.5g}  |  {ax_lbl} = {y_curve:.5g}{unit_sfx}  •  Voie : {curve_cfg.label}"
+                )
             else:
-                _, y1_val = self.plot_engine.axes.transData.inverted().transform((event.x, event.y))
-            suffix = f"  •  Voie : {hovered_curve[0].label}" if hovered_curve is not None else ""
-            self.coord_label.setText(f"Curseur : X = {event.xdata:.5g}  |  Y1 = {y1_val:.5g}{suffix}")
+                if event.inaxes == self.plot_engine.axes:
+                    y1_val = float(event.ydata)
+                else:
+                    _, y1_val = self.plot_engine.axes.transData.inverted().transform((event.x, event.y))
+                self.coord_label.setText(f"Curseur : X = {event.xdata:.5g}  |  Y1 = {y1_val:.5g}")
         else:
             self.coord_label.setText("Curseur : —")
 
@@ -1482,8 +1679,7 @@ class MainWindow(QMainWindow):
         if self._is_selecting_interval and event.xdata is not None:
             x_cur = float(event.xdata)
             self.selected_interval = (min(self._interval_anchor_x, x_cur), max(self._interval_anchor_x, x_cur))
-            self.plot_engine.set_interval_highlight(self.selected_interval, self.combo_plot_theme.currentText())  # type: ignore[arg-type]
-            self.canvas.draw_idle()
+            self._refresh_interval_overlay()
             self._update_interval_results()
             return
 
@@ -1561,12 +1757,15 @@ class MainWindow(QMainWindow):
             x_end = self._interval_anchor_x
 
         if abs(x_end - self._interval_anchor_x) <= 1e-15:
-            self.clear_interval()
+            if self.saved_intervals:
+                self.selected_interval = None
+                self._refresh_interval_overlay()
+            else:
+                self.clear_interval()
             return
 
         self.selected_interval = (min(self._interval_anchor_x, x_end), max(self._interval_anchor_x, x_end))
-        self.plot_engine.set_interval_highlight(self.selected_interval, self.combo_plot_theme.currentText())  # type: ignore[arg-type]
-        self.canvas.draw_idle()
+        self._refresh_interval_overlay()
         self._update_interval_results()
         self._show_interval_popup()
 
@@ -1675,6 +1874,183 @@ class MainWindow(QMainWindow):
 
     def _open_legend_context_menu(self) -> None:
         menu = self._build_legend_menu()
+        menu.exec(QCursor.pos())
+
+    # --- Menu contextuel des axes verticaux (police & tailles pour tous les axes) ---
+
+    def _hit_test_y_axis(self, event) -> Optional[str]:
+        """Détecte un clic sur un axe vertical (trait, graduations ou titre Y)."""
+        if event.x is None or event.y is None or not self.plot_engine.axis_map:
+            return None
+        px, py = float(event.x), float(event.y)
+        try:
+            renderer = self.canvas.get_renderer()
+        except Exception:
+            return None
+
+        ordered_keys = self.plot_engine._ordered_axis_keys or list(self.plot_engine.axis_map.keys())
+        for idx, axis_key in enumerate(ordered_keys):
+            ax_obj = self.plot_engine.axis_map.get(axis_key)
+            if ax_obj is None:
+                continue
+            try:
+                bbox = ax_obj.yaxis.get_tightbbox(renderer)
+                if bbox is not None:
+                    if (
+                        (bbox.x0 - 6.0) <= px <= (bbox.x1 + 6.0)
+                        and (bbox.y0 - 6.0) <= py <= (bbox.y1 + 6.0)
+                    ):
+                        return axis_key
+            except Exception:
+                pass
+            try:
+                spine_side = "left" if idx == 0 else "right"
+                sbbox = ax_obj.spines[spine_side].get_window_extent(renderer)
+                if sbbox is not None:
+                    if (
+                        (sbbox.x0 - 12.0) <= px <= (sbbox.x1 + 12.0)
+                        and (sbbox.y0 - 6.0) <= py <= (sbbox.y1 + 6.0)
+                    ):
+                        return axis_key
+            except Exception:
+                pass
+        return None
+
+    def _set_axis_font_family(self, family: Optional[str]) -> None:
+        self.axis_font_family = family
+        self._update_presentation_only()
+
+    def _pick_axis_font_family(self) -> None:
+        from PySide6.QtGui import QFont
+
+        initial = QFont(self.axis_font_family or "DejaVu Sans", int(self.axis_label_size or 10))
+        ok, font = QFontDialog.getFont(initial, self, "Police des axes")
+        if ok:
+            self._set_axis_font_family(font.family())
+
+    def _set_axis_label_size(self, size: Optional[float]) -> None:
+        self.axis_label_size = float(size) if size is not None else None
+        self._update_presentation_only()
+
+    def _pick_axis_label_size(self) -> None:
+        val, ok = QInputDialog.getDouble(
+            self,
+            "Taille des titres d'axes",
+            "Taille en points (appliquée à tous les axes) :",
+            self.axis_label_size or 10.5,
+            5.0,
+            32.0,
+            1,
+        )
+        if ok:
+            self._set_axis_label_size(val)
+
+    def _set_axis_tick_size(self, size: Optional[float]) -> None:
+        self.axis_tick_size = float(size) if size is not None else None
+        self._update_presentation_only()
+
+    def _pick_axis_tick_size(self) -> None:
+        val, ok = QInputDialog.getDouble(
+            self,
+            "Taille des valeurs d'axes",
+            "Taille en points (appliquée à tous les axes) :",
+            self.axis_tick_size or 9.5,
+            5.0,
+            28.0,
+            1,
+        )
+        if ok:
+            self._set_axis_tick_size(val)
+
+    def _reset_axis_typography(self) -> None:
+        self.axis_font_family = None
+        self.axis_label_size = None
+        self.axis_tick_size = None
+        self._update_presentation_only()
+
+    def _build_axis_context_menu(self, axis_key: str) -> QMenu:
+        """Construit le menu contextuel des axes verticaux (police et tailles globales, couleurs conservées)."""
+        menu = QMenu(self)
+
+        hdr_act = QAction(f"Axe {axis_key} — Police & tailles (tous les axes)", menu)
+        hdr_act.setEnabled(False)
+        menu.addAction(hdr_act)
+        menu.addSeparator()
+
+        font_menu = menu.addMenu("Police des axes")
+        act_font_auto = QAction("Défaut (Matplotlib)", font_menu)
+        act_font_auto.setCheckable(True)
+        act_font_auto.setChecked(self.axis_font_family is None)
+        act_font_auto.triggered.connect(lambda _=False: self._set_axis_font_family(None))
+        font_menu.addAction(act_font_auto)
+        font_menu.addSeparator()
+
+        common_fonts = [
+            "Arial",
+            "Calibri",
+            "Segoe UI",
+            "Times New Roman",
+            "DejaVu Sans",
+            "Cambria",
+            "Verdana",
+            "Courier New",
+        ]
+        for fam in common_fonts:
+            act = QAction(fam, font_menu)
+            act.setCheckable(True)
+            act.setChecked(self.axis_font_family == fam)
+            act.triggered.connect(lambda _=False, f=fam: self._set_axis_font_family(f))
+            font_menu.addAction(act)
+        font_menu.addSeparator()
+        act_font_other = QAction("Choisir une autre police...", font_menu)
+        act_font_other.triggered.connect(lambda _=False: self._pick_axis_font_family())
+        font_menu.addAction(act_font_other)
+
+        lbl_size_menu = menu.addMenu("Taille des titres d'axes")
+        act_lbl_auto = QAction("Auto", lbl_size_menu)
+        act_lbl_auto.setCheckable(True)
+        act_lbl_auto.setChecked(self.axis_label_size is None)
+        act_lbl_auto.triggered.connect(lambda _=False: self._set_axis_label_size(None))
+        lbl_size_menu.addAction(act_lbl_auto)
+        lbl_size_menu.addSeparator()
+        for pt in (8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0):
+            act = QAction(f"{int(pt)} pt", lbl_size_menu)
+            act.setCheckable(True)
+            act.setChecked(self.axis_label_size is not None and abs(self.axis_label_size - pt) < 0.05)
+            act.triggered.connect(lambda _=False, s=pt: self._set_axis_label_size(s))
+            lbl_size_menu.addAction(act)
+        lbl_size_menu.addSeparator()
+        act_lbl_other = QAction("Autre taille...", lbl_size_menu)
+        act_lbl_other.triggered.connect(lambda _=False: self._pick_axis_label_size())
+        lbl_size_menu.addAction(act_lbl_other)
+
+        tick_size_menu = menu.addMenu("Taille des valeurs (graduations)")
+        act_tick_auto = QAction("Auto", tick_size_menu)
+        act_tick_auto.setCheckable(True)
+        act_tick_auto.setChecked(self.axis_tick_size is None)
+        act_tick_auto.triggered.connect(lambda _=False: self._set_axis_tick_size(None))
+        tick_size_menu.addAction(act_tick_auto)
+        tick_size_menu.addSeparator()
+        for pt in (7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 14.0):
+            act = QAction(f"{int(pt)} pt", tick_size_menu)
+            act.setCheckable(True)
+            act.setChecked(self.axis_tick_size is not None and abs(self.axis_tick_size - pt) < 0.05)
+            act.triggered.connect(lambda _=False, s=pt: self._set_axis_tick_size(s))
+            tick_size_menu.addAction(act)
+        tick_size_menu.addSeparator()
+        act_tick_other = QAction("Autre taille...", tick_size_menu)
+        act_tick_other.triggered.connect(lambda _=False: self._pick_axis_tick_size())
+        tick_size_menu.addAction(act_tick_other)
+
+        menu.addSeparator()
+        act_reset_axes = QAction("Réinitialiser la police et les tailles", menu)
+        act_reset_axes.triggered.connect(lambda _=False: self._reset_axis_typography())
+        menu.addAction(act_reset_axes)
+
+        return menu
+
+    def _open_axis_context_menu(self, axis_key: str) -> None:
+        menu = self._build_axis_context_menu(axis_key)
         menu.exec(QCursor.pos())
 
     # --- Menu contextuel du graphique (lignes repères & zones de texte) ---
@@ -2436,18 +2812,73 @@ class MainWindow(QMainWindow):
         self.interval_dialog.raise_()
         self.interval_dialog.activateWindow()
 
+    def _next_interval_color(self) -> str:
+        """Retourne la couleur suivante de la palette (bleu transparent par défaut pour le 1er)."""
+        return INTERVAL_PALETTE[len(self.saved_intervals) % len(INTERVAL_PALETTE)]
+
+    def _refresh_interval_overlay(self) -> None:
+        self.plot_engine.set_interval_highlight(
+            self.selected_interval,
+            self.combo_plot_theme.currentText(),  # type: ignore[arg-type]
+            saved_intervals=self.saved_intervals,
+            active_color=self.active_interval_color,
+        )
+        self.canvas.draw_idle()
+
+    def _update_saved_intervals_badge(self) -> None:
+        n = len(self.saved_intervals)
+        self.interval_dialog.lbl_saved_count.setText(f"{n} conservé(s)" if n > 0 else "")
+        self.btn_clear_interval.setEnabled(self.selected_interval is not None or n > 0)
+
+    def keep_current_interval(self, *, update_plot: bool = True) -> Optional[SavedInterval]:
+        """Conserve l'intervalle actif sur le graphique et prépare une nouvelle couleur pour le suivant."""
+        if self.selected_interval is None:
+            return None
+        lo, hi = min(self.selected_interval), max(self.selected_interval)
+        if abs(hi - lo) <= 1e-15:
+            return None
+
+        # Évite de dupliquer exactement le dernier intervalle conservé
+        if self.saved_intervals:
+            last = self.saved_intervals[-1]
+            if abs(last.x_min - lo) <= 1e-12 and abs(last.x_max - hi) <= 1e-12:
+                return last
+
+        saved = SavedInterval(x_min=lo, x_max=hi, color=self.active_interval_color)
+        self.saved_intervals.append(saved)
+        self.active_interval_color = self._next_interval_color()
+        self._update_saved_intervals_badge()
+        self._refresh_interval_stats_table()
+        if update_plot:
+            self._refresh_interval_overlay()
+            self.status_bar.showMessage(
+                f"Intervalle #{len(self.saved_intervals)} conservé. "
+                "Utilisez Ctrl + Glisser pour tracer un nouvel intervalle d'une autre couleur.",
+                6000,
+            )
+        return saved
+
     def clear_interval(self, *, re_render: bool = True) -> None:
-        """Efface l'intervalle sélectionné et ferme la fenêtre pop-up."""
+        """Efface l'intervalle sélectionné ainsi que tous les intervalles conservés."""
         self.selected_interval = None
+        self.saved_intervals.clear()
+        self.active_interval_color = INTERVAL_PALETTE[0]
         self._is_selecting_interval = False
         self.btn_clear_interval.setEnabled(False)
         self.btn_show_interval_popup.setEnabled(False)
         self.interval_dialog.btn_copy_interval.setEnabled(False)
+        self.interval_dialog.btn_keep_interval.setEnabled(False)
         self.interval_dialog.lbl_interval_badge.setText("")
+        self.interval_dialog.lbl_saved_count.setText("")
         self.interval_dialog.txt_interval_results.clear()
         self.interval_dialog.hide()
+        self._refresh_interval_stats_table()
         if re_render:
-            self.plot_engine.set_interval_highlight(None, self.combo_plot_theme.currentText())  # type: ignore[arg-type]
+            self.plot_engine.set_interval_highlight(
+                None,
+                self.combo_plot_theme.currentText(),  # type: ignore[arg-type]
+                saved_intervals=[],
+            )
             if any(s.use_interval for s in self.trendline_specs):
                 self._update_trendlines_only()
             else:
@@ -2790,6 +3221,9 @@ class MainWindow(QMainWindow):
         self.btn_clear_interval.setEnabled(True)
         self.btn_show_interval_popup.setEnabled(True)
         self.interval_dialog.btn_copy_interval.setEnabled(bool(report.strip()))
+        self.interval_dialog.btn_keep_interval.setEnabled(True)
+        self._update_saved_intervals_badge()
+        self._refresh_interval_stats_table()
         if any(s.use_interval for s in self.trendline_specs):
             self._update_trendlines_only()
         else:

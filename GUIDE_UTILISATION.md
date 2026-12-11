@@ -124,7 +124,10 @@ Pour analyser une portion temporelle précise (rampe, palier, essai) :
 2. La zone est surlignée et la fenêtre non modale **`Résultats intervalle`** s'ouvre automatiquement avec, pour chaque courbe cochée :
    - **Moyenne**, **Min**, **Max**, **Pente** (régression linéaire sur l'intervalle) et **$R^2$**, ainsi que le nombre de points.
 3. Cliquez sur **`Copier dans le presse-papiers`** : le tableau est copié avec le séparateur `;` et la décimale adaptée au CSV, prêt à être collé directement dans **Excel** ou **LibreOffice Calc**.
-4. Utilisez **`Résultats intervalle`** pour réouvrir la fenêtre ou **`Effacer intervalle`** pour supprimer la sélection.
+4. **Conserver plusieurs intervalles (multi-couleurs)** :
+   - Cliquez sur **`Conserver ce tracé`** (fond bleu transparent par défaut pour le 1er) afin de le laisser affiché sur le graphique ; le prochain **`Ctrl + Glisser`** tracera automatiquement un nouvel intervalle d'une autre couleur (vert, ambre, violet, rose, cyan…).
+   - Vous pouvez aussi cocher **`Conserver automatiquement les intervalles`** pour enchaîner plusieurs sélections `Ctrl + Glisser` de couleurs différentes sans clic supplémentaire.
+5. Utilisez **`Résultats intervalle`** pour réouvrir la fenêtre ou **`Effacer intervalle`** / **`Effacer les intervalles`** pour tout effacer.
 
 ---
 
@@ -203,6 +206,7 @@ L'export reproduit exactement la vue courante (zooms, multi-axes, légende dépl
 | Sélectionner une courbe / une annotation | **Clic gauche** sur l'élément |
 | Déplacer la légende ou une annotation | **Clic gauche + glisser** sur l'élément |
 | Menu de la légende | **Clic droit** sur la légende |
+| Menu des axes (police et taille des titres & valeurs) | **Clic droit** sur un axe vertical (`y1`, `y2`…) |
 | Menu de courbe (couleur, masquer, tendance) | **Clic droit** sur une courbe |
 | Menu d'annotations (flèche, lignes V/H, texte) | **Clic droit** sur le graphique (hors légende) |
 | Supprimer l'annotation sélectionnée | **`Suppr`** (`Delete`) |
