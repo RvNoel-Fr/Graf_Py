@@ -23,8 +23,8 @@ Ce guide décrit pas à pas l'utilisation de **Graf_Py**, l'application de visua
 ## 1. Lancer l'application et charger un fichier CSV
 
 ### Lancement
-- **Sous Windows** : double-cliquez sur `Lancer_Graf_Py.bat`.
-- **En ligne de commande** :
+- **Version exécutable portable (Windows, sans Python)** : décompressez `Graf_Py_v1.3_Windows.zip` et double-cliquez sur **`Graf_Py.exe`** (conservez le dossier `_internal` à côté).
+- **Depuis les sources** : double-cliquez sur `Lancer_Graf_Py.bat`, ou exécutez :
   ```powershell
   D:\Antigravity\Graf_Py\.venv\Scripts\python.exe D:\Antigravity\Graf_Py\main.py
   ```
@@ -81,9 +81,10 @@ Dans la carte **`Présentation du graphique`** (en bas à gauche) :
 - **`Titre`**, **`Axe X`**, **`Axe Y`** : personnalisez les intitulés (laissés vides, ils sont générés automatiquement d'après le nom du fichier et les unités).
 - **`Style`** :
   - *Clair Moderne* : fond clair doux, idéal pour les rapports et présentations ;
-  - *Publication Scientifique* : cadre complet épuré, fond blanc pur ;
+  - *Publication Scientifique* : cadre complet épuré, fond blanc pur, **tous les axes Y tracés en gris foncé** et **libellés d'axes automatiquement traduits en anglais** (`Temperature`, `Pressure`, `Flow rate`, `Power`, `Time (s)` / `Time (h)`, …) ;
   - *Sombre Élégant* : contraste élevé sur fond foncé.
-- **`Tracé`** : choisissez `Lignes`, `Points` ou `Lignes + Points`, et réglez l'épaisseur du trait (en pixels).
+- **`Tracé`** : choisissez `Lignes`, `Points` ou `Lignes + Points`, et réglez l'épaisseur du trait (par défaut **`1.0 px`**).
+- **Multi-axes compactés** : dès qu'au moins 3 axes Y sont affichés (`y1`, `y2`, `y3`, `y4`…), les espacements et tailles sont automatiquement compactés pour maximiser la surface utile du graphique.
 - **`Grille` / `Légende`** : activez ou masquez la grille (majeure + mineure) et la légende.
 - **`Mode sombre` / `Mode clair`** (en haut à droite) : bascule le thème visuel de toute l'interface.
 
@@ -100,13 +101,21 @@ Dans la carte **`Présentation du graphique`** (en bas à gauche) :
 - **Loupe (`Zoom`)** : tracez un rectangle à la souris pour zoomer sur une zone précise.
 
 ### Interactions directes sur les courbes
-- **Survol d'une courbe** : le curseur devient une main et la barre d'état en bas affiche en direct les coordonnées et `• Voie : <Nom de la voie>`.
+- **Survol d'une courbe** : le curseur devient une main et la barre d'état en bas affiche en direct **`X`**, **l'axe et la valeur `Y` propres à la voie survolée** (ex. `Y2 = 1.45 bar`, `Y3 = 12.6 L/min`) ainsi que `• Voie : <Nom de la voie>`. En dehors d'une courbe, l'affichage revient sur `Y1`.
 - **Clic gauche sur une courbe** : met la courbe en évidence (halo + trait renforcé) et sélectionne automatiquement sa ligne dans le tableau de gauche (`Échap` ou clic dans le vide pour désélectionner).
 - **Clic droit sur une courbe** : ouvre un menu contextuel affichant :
   - le nom de la voie, son axe et la valeur Y locale ;
   - **`Changer la couleur de cette voie...`** ;
   - **`Masquer cette courbe`** ;
   - le sous-menu **`Courbe de tendance ▸`** (accès en un clic).
+
+### Interactions sur les axes verticaux (`y1`, `y2`, `y3`…)
+- **Clic droit sur un axe vertical** (trait d'axe, graduations ou titre Y) : ouvre un menu dédié permettant de personnaliser :
+  - **`Police des axes`** (polices courantes ou sélecteur système complet) ;
+  - **`Taille des titres d'axes`** (`Auto`, `8` à `16 pt` ou taille personnalisée) ;
+  - **`Taille des valeurs (graduations)`** (`Auto`, `7` à `14 pt` ou taille personnalisée) ;
+  - **`Réinitialiser la police et les tailles`**.
+- Ces réglages s'appliquent immédiatement à **l'ensemble des axes** tout en **conservant les couleurs propres à chaque axe** et sans réinitialiser le zoom.
 
 ### Interactions sur la légende
 - **Déplacement libre** : cliquez-glissez la légende n'importe où sur le graphique.
@@ -145,7 +154,7 @@ Pour analyser une portion temporelle précise (rampe, palier, essai) :
    $$y(t) = y_\infty + (y_0 - y_\infty) \cdot e^{-\frac{t - t_0}{\tau}}$$
    - Fonctionne en **montée / charge** comme en **descente / décharge**, même si le régime permanent n'est pas encore atteint.
    - Calcule et affiche **$\tau$** (temps à 63,2 %), **$3\tau$** (temps de réponse à 95 %), l'équation complète et **$R^2$**.
-   - Place un **marqueur losange `τ (63%)`** directement sur la courbe.
+   - Place un **marqueur losange `τ (63%)`** directement sur la courbe et affiche une légende synthétique **`<Nom de la voie> [τ(63.2%)=xx s]`**.
 5. **Moyenne mobile** : lissage centré sur une fenêtre réglable de **2 à 500 points**.
 
 ### Portée du calcul
@@ -180,8 +189,12 @@ Faites un **clic droit sur le graphique** (en dehors de la légende) pour ajoute
 
 ## 9. Statistiques descriptives des voies
 
-L'onglet **`Statistiques des voies`** affiche en temps réel un tableau récapitulatif de toutes les voies cochées :
-- `Points`, `Minimum`, `Maximum`, `Moyenne`, `Médiane`, `Écart-type`, et quartiles `Q25 / Q75`.
+L'onglet **`Statistiques des voies`** regroupe deux tableaux mis à jour en temps réel :
+1. **Statistiques descriptives globales** (sur l'ensemble de chaque voie cochée) :
+   - `Points`, `Minimum`, `Maximum`, `Moyenne`, `Médiane`, `Écart-type` et quartiles `Q25 / Q75`.
+2. **Statistiques par intervalle sélectionné (avec code couleur)** :
+   - Affiche tous les intervalles conservés ainsi que l'intervalle actif, chacun identifié par sa **pastille de couleur** (`#1 Bleu`, `#2 Vert`, `#3 Ambre`, …), sa plage `[X_début - X_fin]`, la `Voie`, le nombre de `Points`, `Moyenne`, `Min`, `Max`, `Pente` et `R²`.
+   - Le bouton **`Copier tous les intervalles (tableur ;)`** copie l'ensemble des jeux de valeurs (avec leur couleur) prêt à coller dans Excel / LibreOffice Calc.
 
 ---
 
@@ -211,5 +224,6 @@ L'export reproduit exactement la vue courante (zooms, multi-axes, légende dépl
 | Menu d'annotations (flèche, lignes V/H, texte) | **Clic droit** sur le graphique (hors légende) |
 | Supprimer l'annotation sélectionnée | **`Suppr`** (`Delete`) |
 | Désélectionner / annuler le mode flèche | **`Échap`** (`Esc`) |
+| Renommer l'affichage d'une voie | **Double-clic** dans la colonne `Nom de la voie` |
 | Modifier l'unité d'une voie | **Double-clic** dans la colonne `Unité` |
 | Ouvrir rapidement un CSV | **Glisser-déposer** le fichier sur la fenêtre |
