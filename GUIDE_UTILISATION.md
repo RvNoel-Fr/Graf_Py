@@ -78,7 +78,7 @@ Le tableau **`Voies détectées (colonnes)`** recense toutes les entêtes du fic
 ## 4. Personnaliser la présentation du graphique
 
 Dans la carte **`Présentation du graphique`** (en bas à gauche) :
-- **`Titre`**, **`Axe X`**, **`Axe Y`** : personnalisez les intitulés (laissés vides, ils sont générés automatiquement d'après le nom du fichier et les unités).
+- **`Titre`**, **`Axe X`**, **`Axe Y`** : personnalisez les intitulés (laissés vides, ils sont générés automatiquement d'après le nom du fichier et les unités). Décochez la case **`Afficher`** à droite du champ `Titre` pour **ne pas afficher de titre** sur le graphique.
 - **`Style`** :
   - *Clair Moderne* : fond clair doux, idéal pour les rapports et présentations ;
   - *Publication Scientifique* : cadre complet épuré, fond blanc pur, **tous les axes Y tracés en gris foncé** et **libellés d'axes automatiquement traduits en anglais** (`Temperature`, `Pressure`, `Flow rate`, `Power`, `Time (s)` / `Time (h)`, …) ;
@@ -178,7 +178,7 @@ Faites un **clic droit sur le graphique** (en dehors de la légende) pour ajoute
 - **`Tracer une flèche (à la souris)...`** : cliquez et glissez du point de départ vers la pointe (ou cliquez deux fois).
 - **`Tracer une ligne verticale...`** : repère à une abscisse $X$ donnée (avec couleur, style de trait et libellé optionnel).
 - **`Tracer une ligne horizontale...`** : repère à une ordonnée $Y$ sur l'axe choisi (`y1`, `y2`, …).
-- **`Ajouter une zone de texte...`** : étiquette libre positionnée sur le graphique.
+- **`Ajouter une zone de texte...`** : étiquette libre positionnée sur le graphique, avec option **`Entourage (cadre)`** activable/désactivable à la création ou ensuite au clic droit sur le texte sélectionné.
 
 ### Manipuler les annotations
 - **Sélectionner / déplacer** : cliquez sur une annotation puis glissez-la à la souris (les flèches disposent de poignées sur le départ, la pointe et le corps).

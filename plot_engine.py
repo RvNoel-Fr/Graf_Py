@@ -104,6 +104,7 @@ class TextAnnotation:
     color: Optional[str] = None
     bg_color: Optional[str] = None
     font_size: float = 10.0
+    show_box: bool = True
 
 
 @dataclass
@@ -129,6 +130,7 @@ class PlotSettings:
     x_in_hours: bool = False
     pdt_seconds: Optional[float] = None
     title: str = "Courbes des voies sélectionnées"
+    show_title: bool = True
     x_label: str = ""
     y_label: str = "Valeurs"
     theme: PlotThemeName = "Clair Moderne"
@@ -478,7 +480,7 @@ class PlotEngine:
         title_pad = self._apply_legend(settings, palette, len(ordered_axis_keys)) if plotted_any else 12
 
         ax.set_title(
-            settings.title.strip() or dataset.file_path.stem,
+            (settings.title.strip() or dataset.file_path.stem) if settings.show_title else "",
             color=palette["fg"],
             fontsize=13,
             fontweight="bold",
@@ -621,7 +623,7 @@ class PlotEngine:
 
         title_pad = self._apply_legend(settings, palette, max(1, len(self._ordered_axis_keys)))
         ax.set_title(
-            settings.title.strip() or dataset.file_path.stem,
+            (settings.title.strip() or dataset.file_path.stem) if settings.show_title else "",
             color=palette["fg"],
             fontsize=13,
             fontweight="bold",
@@ -649,7 +651,7 @@ class PlotEngine:
         self.update_curve_highlight(settings.selected_curve, settings.theme)
         title_pad = self._apply_legend(settings, palette, max(1, len(self._ordered_axis_keys)))
         ax.set_title(
-            settings.title.strip() or dataset.file_path.stem,
+            (settings.title.strip() or dataset.file_path.stem) if settings.show_title else "",
             color=palette["fg"],
             fontsize=13,
             fontweight="bold",
@@ -1018,6 +1020,25 @@ class PlotEngine:
             target_ax = self.axis_map.get(t.axis_key, self.axes)
             fg = t.color or palette["fg"]
             bg = t.bg_color or palette["legend_bg"]
+            if t.show_box:
+                bbox_cfg: Optional[dict] = dict(
+                    boxstyle="round,pad=0.35",
+                    facecolor=bg,
+                    edgecolor=sel_accent if is_sel else fg,
+                    linewidth=1.9 if is_sel else 0.9,
+                    linestyle="--" if is_sel else "-",
+                    alpha=0.94,
+                )
+            elif is_sel:
+                bbox_cfg = dict(
+                    boxstyle="round,pad=0.25",
+                    facecolor="none",
+                    edgecolor=sel_accent,
+                    linewidth=1.5,
+                    linestyle="--",
+                )
+            else:
+                bbox_cfg = None
             ann = target_ax.annotate(
                 t.text,
                 xy=(t.x, t.y),
@@ -1026,14 +1047,7 @@ class PlotEngine:
                 textcoords="offset points",
                 fontsize=t.font_size,
                 color=fg,
-                bbox=dict(
-                    boxstyle="round,pad=0.35",
-                    facecolor=bg,
-                    edgecolor=sel_accent if is_sel else fg,
-                    linewidth=1.9 if is_sel else 0.9,
-                    linestyle="--" if is_sel else "-",
-                    alpha=0.94,
-                ),
+                bbox=bbox_cfg,
                 zorder=6,
             )
             self._annotation_artists.append(ann)

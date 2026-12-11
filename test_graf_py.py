@@ -994,6 +994,38 @@ class GrafPyTests(unittest.TestCase):
         self.assertEqual(win.active_interval_color, "#2563EB")
         win.close()
 
+    def test_hide_plot_title_and_text_annotation_optional_box(self) -> None:
+        sample = Path(__file__).parent / "exemple_mesures.csv"
+        win = MainWindow(initial_csv=sample)
+        win.canvas.draw()
+
+        # 1) Masquer le titre du graphique
+        self.assertTrue(win.chk_show_title.isChecked())
+        self.assertTrue(bool(win.plot_engine.axes.get_title()))
+
+        win.chk_show_title.setChecked(False)
+        win._update_presentation_only()
+        self.assertFalse(win.edit_title.isEnabled())
+        self.assertEqual(win.plot_engine.axes.get_title(), "")
+
+        # Ré-affichage du titre
+        win.chk_show_title.setChecked(True)
+        win.edit_title.setText("Essai validé")
+        win._update_presentation_only()
+        self.assertTrue(win.edit_title.isEnabled())
+        self.assertEqual(win.plot_engine.axes.get_title(), "Essai validé")
+
+        # 2) Zone de texte sans entourage (show_box=False) puis avec entourage (show_box=True)
+        win.add_text_annotation(15.0, 40.0, "Texte libre sans cadre", show_box=False)
+        self.assertEqual(len(win.plot_engine._text_artist_pairs), 1)
+        _, ann_no_box = win.plot_engine._text_artist_pairs[0]
+        self.assertIsNone(ann_no_box.get_bbox_patch())
+
+        win._set_text_annotation_box(0, True)
+        _, ann_with_box = win.plot_engine._text_artist_pairs[0]
+        self.assertIsNotNone(ann_with_box.get_bbox_patch())
+        win.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

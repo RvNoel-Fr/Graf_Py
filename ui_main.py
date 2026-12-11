@@ -662,12 +662,19 @@ class MainWindow(QMainWindow):
 
         form = QFormLayout()
         form.setSpacing(6)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(6)
         self.edit_title = QLineEdit()
         self.edit_title.setPlaceholderText("Titre du graphique (auto si vide)")
+        self.chk_show_title = QCheckBox("Afficher")
+        self.chk_show_title.setChecked(True)
+        self.chk_show_title.setToolTip("Décocher pour ne pas afficher de titre au graphique")
+        title_row.addWidget(self.edit_title, 1)
+        title_row.addWidget(self.chk_show_title)
         self.edit_xlabel = QLineEdit()
         self.edit_xlabel.setPlaceholderText("Libellé axe X (auto si vide)")
         self.edit_ylabel = QLineEdit("Valeurs")
-        form.addRow("Titre :", self.edit_title)
+        form.addRow("Titre :", title_row)
         form.addRow("Axe X :", self.edit_xlabel)
         form.addRow("Axe Y :", self.edit_ylabel)
 
@@ -820,6 +827,7 @@ class MainWindow(QMainWindow):
         self.table_channels.itemChanged.connect(self._on_channel_item_changed)
 
         self.edit_title.textChanged.connect(self._schedule_presentation_update)
+        self.chk_show_title.toggled.connect(self._on_show_title_toggled)
         self.edit_xlabel.textChanged.connect(self._schedule_presentation_update)
         self.edit_ylabel.textChanged.connect(self._schedule_presentation_update)
         self.combo_plot_theme.currentIndexChanged.connect(self._schedule_presentation_update)
@@ -1227,6 +1235,7 @@ class MainWindow(QMainWindow):
             x_in_hours=self.chk_x_hours.isChecked(),
             pdt_seconds=pdt_val if pdt_val > 0 else None,
             title=self.edit_title.text(),
+            show_title=self.chk_show_title.isChecked(),
             x_label=self.edit_xlabel.text(),
             y_label=self.edit_ylabel.text(),
             theme=self.combo_plot_theme.currentText(),  # type: ignore[arg-type]
@@ -1261,6 +1270,10 @@ class MainWindow(QMainWindow):
 
     def _schedule_presentation_update(self) -> None:
         self._presentation_timer.start()
+
+    def _on_show_title_toggled(self, checked: bool) -> None:
+        self.edit_title.setEnabled(checked)
+        self._schedule_presentation_update()
 
     def _update_presentation_only(self) -> None:
         """Met à jour la présentation sans réinitialiser les modifications d'axes."""
@@ -2099,11 +2112,20 @@ class MainWindow(QMainWindow):
         axis_key: str = "y1",
         color: Optional[str] = None,
         font_size: float = 10.0,
+        show_box: bool = True,
     ) -> None:
         if not text.strip():
             return
         self.text_annotations.append(
-            TextAnnotation(x=x, y=y, text=text.strip(), axis_key=axis_key, color=color, font_size=font_size)
+            TextAnnotation(
+                x=x,
+                y=y,
+                text=text.strip(),
+                axis_key=axis_key,
+                color=color,
+                font_size=font_size,
+                show_box=show_box,
+            )
         )
         self._update_annotations_only()
 
@@ -2512,6 +2534,14 @@ class MainWindow(QMainWindow):
             sel_act = QAction("Élément sélectionné : glisser pour déplacer", menu)
             sel_act.setEnabled(False)
             menu.addAction(sel_act)
+            if self.selected_annotation[0] == "text":
+                t_idx = self.selected_annotation[1]
+                if 0 <= t_idx < len(self.text_annotations):
+                    act_box = QAction("Entourage (cadre) du texte", menu)
+                    act_box.setCheckable(True)
+                    act_box.setChecked(self.text_annotations[t_idx].show_box)
+                    act_box.toggled.connect(lambda checked, i=t_idx: self._set_text_annotation_box(i, checked))
+                    menu.addAction(act_box)
             act_col = QAction("Changer la couleur de la sélection...", menu)
             act_col.triggered.connect(lambda _=False: self._recolor_selected_annotation())
             menu.addAction(act_col)
@@ -2606,6 +2636,11 @@ class MainWindow(QMainWindow):
             self.text_annotations.pop(idx)
             if self.selected_annotation == ("text", idx):
                 self.selected_annotation = None
+            self._update_annotations_only()
+
+    def _set_text_annotation_box(self, idx: int, show_box: bool) -> None:
+        if 0 <= idx < len(self.text_annotations):
+            self.text_annotations[idx].show_box = bool(show_box)
             self._update_annotations_only()
 
     def _prompt_add_vline(self, default_x: float) -> None:
@@ -2788,6 +2823,10 @@ class MainWindow(QMainWindow):
         btn_col.clicked.connect(_pick_col)
         form.addRow("Couleur :", btn_col)
 
+        chk_box = QCheckBox("Afficher un cadre autour du texte")
+        chk_box.setChecked(True)
+        form.addRow("Entourage :", chk_box)
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dlg.accept)
         buttons.rejected.connect(dlg.reject)
@@ -2802,6 +2841,7 @@ class MainWindow(QMainWindow):
                 axis_key=combo_axis.currentData(),
                 color=chosen_color,
                 font_size=spin_size.value(),
+                show_box=chk_box.isChecked(),
             )
 
     def _show_interval_popup(self) -> None:
